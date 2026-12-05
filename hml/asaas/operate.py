@@ -46,18 +46,20 @@ def main():
     parser = argparse.ArgumentParser(description="Opera a homologação do Asaas com segredos do Bitwarden.")
     parser.add_argument("action", choices=("apply", "pause", "resume"))
     parser.add_argument("inventory", type=Path)
-    parser.add_argument("--token-file", required=True, type=Path)
+    parser.add_argument("--token-file", type=Path, help="Obrigatório para apply.")
     parser.add_argument("--project", default="urbana-connect-hml")
     parser.add_argument("--bws", default="bws")
     parser.add_argument("--ansible", default="ansible-playbook")
     args = parser.parse_args()
-    try:
-        secrets = load_secrets(args.bws, args.token_file, args.project)
-    except (OSError, subprocess.TimeoutExpired, RuntimeError) as error:
-        raise SystemExit(error) from None
-    environment = os.environ.copy()
-    environment.pop("BWS_ACCESS_TOKEN", None)
-    environment.update(secrets)
+    environment = {key: value for key, value in os.environ.items()
+                   if key not in SECRET_FORMATS and key != "BWS_ACCESS_TOKEN"}
+    if args.action == "apply":
+        if args.token_file is None:
+            parser.error("apply requer --token-file")
+        try:
+            environment.update(load_secrets(args.bws, args.token_file, args.project))
+        except (OSError, subprocess.TimeoutExpired, RuntimeError) as error:
+            raise SystemExit(error) from None
     playbook = Path(__file__).resolve().parents[1] / "operate.yml"
     command = [args.ansible, "-i", str(args.inventory), str(playbook),
                "-e", "hml_asaas_sandbox=true", "-e", "hml_action=" + args.action]

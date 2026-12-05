@@ -9,8 +9,8 @@ services:
       ASAAS_TRANSPORT: http
       ASAAS_BASE_URL: https://api-sandbox.asaas.com
       ASAAS_PROXY_URL: http://asaas-egress:3128
-      ASAAS_API_KEY: ${ASAAS_API_KEY:?carregue a chave do Asaas Sandbox pelo Bitwarden}
-      ASAAS_WEBHOOK_TOKEN: ${ASAAS_WEBHOOK_TOKEN:?carregue o token do webhook pelo Bitwarden}
+      ASAAS_API_KEY:
+      ASAAS_WEBHOOK_TOKEN:
       BRIEFING_POC_FIXTURES_ENABLED: 'false'
 
   asaas-egress:
@@ -19,6 +19,8 @@ services:
     cpus: 0.10
     mem_limit: 128m
     networks: [asaas_egress_internal, asaas_egress_external]
+    labels:
+      br.com.urbana.hml.squid-config: ${HML_ASAAS_SQUID_CONFIG_SHA256:-}
     volumes:
       - ./squid-asaas.conf:/etc/squid/squid.conf:ro
 
@@ -31,6 +33,8 @@ services:
       api:
         condition: service_healthy
     networks: [asaas_delivery, asaas_webhook_edge]
+    labels:
+      br.com.urbana.hml.webhook-config: ${HML_ASAAS_WEBHOOK_CONFIG_SHA256:-}
     volumes:
       - ./Caddyfile.asaas:/etc/caddy/Caddyfile:ro
     healthcheck:

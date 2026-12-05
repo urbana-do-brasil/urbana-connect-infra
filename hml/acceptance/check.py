@@ -21,6 +21,11 @@ JPEG = bytes.fromhex("ffd8ffe000104a4649460001")
 MESSAGE = "Olá, sou um contato fictício do teste integrado."
 
 
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+
 class Acceptance:
     def __init__(self, inventory, stack_dir, env_file, ansible):
         self.ansible = [ansible, "-i", str(inventory), str(Path(__file__).resolve().parents[1] / "operate.yml")]
@@ -68,10 +73,10 @@ class Acceptance:
         return json.loads(self.request(path, expected, body=data, headers=headers, method=method))
 
     def health(self):
-        assert self.request("/api/v1/health", 200).strip() == b"OK"
-        assert self.request("/api/v1/readiness", 200).strip() == b"READY"
+        require(self.request("/api/v1/health", 200).strip() == b"OK", "Resposta de saúde inesperada.")
+        require(self.request("/api/v1/readiness", 200).strip() == b"READY", "Resposta de prontidão inesperada.")
         running = set(self.docker("ps", "--status", "running", "--services").splitlines())
-        assert running == SERVICES, running
+        require(running == SERVICES, f"Serviços em execução inesperados: {sorted(running)}.")
 
     def event(self, text):
         payload = {"eventId": self.alias + "-" + secrets.token_hex(6), "type": "TEXT",
@@ -113,7 +118,7 @@ class Acceptance:
 
     def create_attachment(self):
         verification = self.json_request(self.briefing + "/verification", method="POST")
-        assert verification["simulator"]
+        require(verification["simulator"], "A verificação não foi emitida pelo simulador.")
         self.event(verification["code"])
         self.json_request(self.briefing + "/session")
         boundary = "urbana-fixture-" + secrets.token_hex(8)
@@ -135,7 +140,8 @@ class Acceptance:
                 "print(urllib.request.urlopen(q,timeout=15).read().decode())")
         history = json.loads(self.docker("exec", "-T", "hermes", "python3", "-c", code, quote(session, safe="")))
         messages = history if isinstance(history, list) else history.get("messages", history.get("data", []))
-        assert any(item.get("content") == REPLY for item in messages), "O histórico Hermes não contém a resposta fictícia."
+        require(any(item.get("content") == REPLY for item in messages),
+                "O histórico Hermes não contém a resposta fictícia.")
         return session, messages
 
     def volumes(self):
@@ -146,15 +152,16 @@ class Acceptance:
 
     def containers(self):
         result = {name: self.docker("ps", "--status", "running", "-q", name) for name in SERVICES}
-        assert all(result.values())
+        require(all(result.values()), "Faltam containers em execução.")
         return result
 
     def snapshot(self, attachment):
         projection = self.projection()
         briefing = self.json_request(self.briefing + "/session")
-        assert any(item["id"] == attachment for item in briefing["attachments"])
+        require(any(item["id"] == attachment for item in briefing["attachments"]),
+                "A sessão do briefing não lista o anexo original.")
         file = self.request(self.briefing + "/files/" + attachment, 200)
-        assert file == JPEG
+        require(file == JPEG, "O conteúdo baixado difere do anexo original.")
         return {"conversation": projection["conversation"]["id"], "messages": projection["messages"],
                 "turn": projection["turn"], "briefing": briefing["briefingId"], "attachment": attachment,
                 "sha256": hashlib.sha256(file).hexdigest(), "hermes": self.hermes_snapshot(),
@@ -172,11 +179,11 @@ class Acceptance:
         print(f"Conversa e sessão criadas. Anexo autenticado, SHA-256 {baseline['sha256']}.", flush=True)
         self.action("apply")
         self.health()
-        assert self.snapshot(attachment) == baseline, "O estado mudou na segunda aplicação."
+        require(self.snapshot(attachment) == baseline, "O estado mudou na segunda aplicação.")
         print("Segunda aplicação: estado, containers e três volumes preservados.", flush=True)
         self.action("pause")
-        assert not self.docker("ps", "--status", "running", "-q")
-        assert self.volumes() == baseline["volumes"]
+        require(not self.docker("ps", "--status", "running", "-q"), "Há containers em execução durante a pausa.")
+        require(self.volumes() == baseline["volumes"], "Os volumes mudaram durante a pausa.")
         try:
             self.request("/api/v1/health", 200)
         except (URLError, http.client.RemoteDisconnected, ConnectionResetError):
@@ -186,7 +193,7 @@ class Acceptance:
         print("Pausa: zero containers em execução, API indisponível e três volumes preservados.", flush=True)
         self.action("resume")
         self.health()
-        assert self.snapshot(attachment) == baseline, "O estado mudou na retomada."
+        require(self.snapshot(attachment) == baseline, "O estado mudou na retomada.")
         print("Retomada: mesma conversa, anexo com mesmo SHA-256, cookie original, histórico e ID Hermes.", flush=True)
 
 

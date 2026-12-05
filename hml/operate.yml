@@ -9,6 +9,13 @@
     asaas_environment:
       ASAAS_API_KEY: "{{ lookup('ansible.builtin.env', 'ASAAS_API_KEY') }}"
       ASAAS_WEBHOOK_TOKEN: "{{ lookup('ansible.builtin.env', 'ASAAS_WEBHOOK_TOKEN') }}"
+    is_apply: "{{ hml_action == 'apply' }}"
+    model_config_source: "{{ 'acceptance/model_fixture.py' if (hml_acceptance | default(false) | bool) else 'squid.conf' }}"
+    config_digests:
+      HML_MODEL_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/' + model_config_source, rstrip=false) | hash('sha256') }}"
+      HML_ASAAS_SQUID_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/asaas/squid-asaas.conf', rstrip=false) | hash('sha256') }}"
+      HML_ASAAS_WEBHOOK_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/asaas/Caddyfile.asaas', rstrip=false) | hash('sha256') }}"
+    apply_environment: "{{ config_digests | combine(asaas_environment if (asaas_sandbox | bool) else {}) }}"
     compose:
       - docker
       - compose
@@ -45,15 +52,24 @@
           - asaas_environment.ASAAS_API_KEY is match('^\\$aact_hmlg_[A-Za-z0-9]+$')
           - asaas_environment.ASAAS_WEBHOOK_TOKEN is match('^[a-f0-9]{64}$')
       no_log: true
-      when: asaas_sandbox | bool
+      when: (asaas_sandbox | bool) and (is_apply | bool)
 
-    - name: Verificar Docker e Compose no destino
+    - name: Consultar a versão do Docker no destino
       ansible.builtin.command:
-        argv: "{{ item }}"
+        argv: [docker, info, --format, "{% raw %}{{.ServerVersion}}{% endraw %}"]
+      register: hml_docker_version
       changed_when: false
-      loop:
-        - [docker, info, --format, "{% raw %}{{.ServerVersion}}{% endraw %}"]
-        - [docker, compose, version]
+
+    - name: Exigir Docker Engine 28 ou superior antes de aplicar
+      ansible.builtin.assert:
+        that: hml_docker_version.stdout is match('^[0-9]+[.]') and (hml_docker_version.stdout.split('.')[0] | int) >= 28
+        fail_msg: A publicação no loopback requer Docker Engine 28 ou superior.
+      when: is_apply | bool
+
+    - name: Verificar Docker Compose no destino
+      ansible.builtin.command:
+        argv: [docker, compose, version]
+      changed_when: false
 
     - name: Conferir arquivo de configuração do operador
       ansible.builtin.stat:
@@ -130,22 +146,22 @@
     - name: Validar Compose sem imprimir configuração ou segredos
       ansible.builtin.command:
         argv: "{{ compose_files + ['config', '--quiet'] }}"
-      environment: "{{ asaas_environment if (asaas_sandbox | bool) else {} }}"
+      environment: "{{ apply_environment }}"
       no_log: "{{ asaas_sandbox | bool }}"
       changed_when: false
+      when: is_apply | bool
 
     - name: Listar containers em execução antes da operação
       ansible.builtin.command:
         argv: "{{ compose_files + ['ps', '--status', 'running', '--quiet'] }}"
-      environment: "{{ asaas_environment if (asaas_sandbox | bool) else {} }}"
-      no_log: "{{ asaas_sandbox | bool }}"
       register: hml_before
       changed_when: false
+      when: hml_action == 'pause'
 
     - name: Aplicar a configuração atual sem renovar volumes
       ansible.builtin.command:
         argv: "{{ compose_files + ['up', '--detach', '--wait', '--wait-timeout', '300', '--no-build', '--pull', 'missing'] }}"
-      environment: "{{ asaas_environment if (asaas_sandbox | bool) else {} }}"
+      environment: "{{ apply_environment }}"
       no_log: "{{ asaas_sandbox | bool }}"
       register: hml_apply
       changed_when: hml_apply.stderr is search('(?m) (Created|Recreated|Started)(\\s|$)')
@@ -154,15 +170,11 @@
     - name: Pausar somente os containers deste projeto
       ansible.builtin.command:
         argv: "{{ compose_files + ['stop', '--timeout', '60'] }}"
-      environment: "{{ asaas_environment if (asaas_sandbox | bool) else {} }}"
-      no_log: "{{ asaas_sandbox | bool }}"
       when: hml_action == 'pause' and hml_before.stdout_lines | length > 0
 
     - name: Retomar os mesmos containers e aguardar saúde
       ansible.builtin.command:
         argv: "{{ compose_files + ['start', '--wait', '--wait-timeout', '300'] }}"
-      environment: "{{ asaas_environment if (asaas_sandbox | bool) else {} }}"
-      no_log: "{{ asaas_sandbox | bool }}"
       register: hml_start
       changed_when: hml_start.stderr is search('(?m) Started(\\s|$)')
       when: hml_action == 'resume'
@@ -170,8 +182,6 @@
     - name: Verificar o estado do projeto
       ansible.builtin.command:
         argv: "{{ compose_files + ['ps', '--status', 'running', '--services'] }}"
-      environment: "{{ asaas_environment if (asaas_sandbox | bool) else {} }}"
-      no_log: "{{ asaas_sandbox | bool }}"
       register: hml_running
       changed_when: false
 

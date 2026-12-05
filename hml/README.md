@@ -4,7 +4,7 @@ O projeto Compose `urbana-connect-hml` sobe API, MongoDB, Hermes e um proxy de s
 
 ## Pré-requisitos
 
-- Um destino Linux com Python 3, Docker Engine 28 ou superior e Compose com suporte a `up --wait` e `start --wait`. O controlador precisa de Ansible. Em uma máquina separada, use SSH e verifique a chave do host. Na VPS compartilhada autorizada, execute localmente e confira a folga de CPU, memória e disco antes de aplicar. O Compose limita CPU e memória por serviço e publica a API somente no loopback.
+- Um destino Linux com Python 3, Docker Engine 28 ou superior e Compose com suporte a `up --wait` e `start --wait`. O controlador precisa de Ansible. Em uma máquina separada, use SSH e verifique a chave do host. Na VPS compartilhada autorizada, execute localmente e confira a folga de CPU, memória e disco antes de aplicar. O Compose limita CPU e memória por serviço e publica a API somente no loopback. A rede de dados usa uma bridge isolada, sem endereço para processos da VPS.
 - Imagens explícitas e compatíveis, carregadas no destino ou disponíveis em um registro autorizado. Registre os digests ou IDs no aceite. A API deve vir da linha `hml` com o simulador e briefing, a partir de `apps/urbana-connect-api/Dockerfile.poc.runtime-jar` ou imagem equivalente com usuário `spring` e `wget`. Use MongoDB 8.0 e uma imagem Squid compatível com `squid.conf`. O `stack.env.example` fixa por digest o Hermes oficial v0.23.6 do Docker Hub para a prova de persistência. Use versões fixas para todas as imagens.
 - Aponte `hml_hermes_source` para `integrations/hermes-agent` do checkout local compatível com essas imagens. O playbook copia o perfil e o plugin. Não aponte para um diretório de estado do Hermes.
 - Prepare no destino um arquivo privado (modo `0600`) a partir de `stack.env.example`, fora do Git. Use credenciais exclusivas de teste, criptograficamente aleatórias e fixas durante o ciclo. Para testar com um modelo externo, use uma conta de teste aprovada, sem cobrança real. O proxy do Hermes só permite HTTPS para OpenRouter. O Asaas fica desabilitado na configuração padrão e pode ser ligado em um projeto separado descrito abaixo. Disparos de avisos pagos ficam desabilitados.
@@ -20,9 +20,9 @@ ansible-playbook -i /caminho/seguro/inventory.yml hml/operate.yml -e hml_action=
 ansible-playbook -i /caminho/seguro/inventory.yml hml/operate.yml -e hml_action=resume
 ```
 
-`apply` instala a configuração, inicializa o replica set e aguarda a saúde da API e do Hermes. Reaplique com as mesmas imagens e a mesma configuração. `pause` usa `compose stop` no projeto e `resume` usa `compose start` nos containers existentes. Não use `down --volumes`, `volume prune` ou `--renew-anon-volumes`. Acesse a API no loopback da VPS ou, a partir de um controlador remoto, por túnel SSH.
+`apply` instala a configuração, inicializa o replica set e aguarda a saúde da API e do Hermes. Reaplique com as mesmas imagens e a mesma configuração. Mudanças nos arquivos do proxy ou do receptor recriam o serviço correspondente com as regras atualizadas. Uma aplicação com a mesma configuração conserva os containers persistentes. `pause` usa `compose stop` no projeto e `resume` usa `compose start` nos containers existentes. Não use `down --volumes`, `volume prune` ou `--renew-anon-volumes`. Acesse a API no loopback da VPS ou, a partir de um controlador remoto, por túnel SSH.
 
-Esta prova usa o simulador local. Não registre callbacks externos para ela. Se o destino já tiver callbacks de sandbox autorizados, suspenda a entrega no provedor antes da pausa, deixe os turnos terminarem e confira os eventos pendentes. Só reative depois da saúde na retomada e verifique a entrega com um evento sintético novo. A operação usa apenas o projeto Compose da homologação.
+Esta prova usa o simulador local. Não registre callbacks externos para ela. Se o destino já tiver callbacks de sandbox autorizados, suspenda a entrega no provedor antes da pausa, deixe os turnos terminarem e confira os eventos pendentes. Só reative depois da saúde na retomada e verifique a entrega com um evento sintético novo. A operação usa apenas o projeto Compose da homologação. Na atualização de uma instalação que ainda usa a rede `data`, o primeiro `apply` conecta a API e o MongoDB à nova rede `data_isolated`, preservando os volumes. A rede antiga fica separada e pode ser removida depois de confirmar que está vazia.
 
 A prova de infraestrutura usa as rotas públicas de sessão do Hermes para criar a sessão, enviar o turno e ler o histórico. Um provedor simulado em rede privada permite verificar essa persistência sem enviar dados ao modelo externo. A devolução do atendimento humano à Urba usa endpoints internos do PEE-103. Para homologar essa devolução, configure `HERMES_IMAGE` com uma versão que implemente esses endpoints e valide o fluxo separadamente.
 
@@ -40,7 +40,7 @@ O script semeia no MongoDB apenas a liberação fictícia do briefing. A convers
 
 ## Asaas Sandbox
 
-O modo Asaas opera o projeto `urbana-connect-hml-asaas`, com volumes próprios. Use um diretório, inventário e porta local de API distintos da prova padrão. A API deve ser construída a partir da versão do `urbana-connect` que aceita `ASAAS_PROXY_URL`. O proxy dedicado permite apenas conexões HTTPS a `api-sandbox.asaas.com`. O modo também aceita `hml_acceptance: true` para usar o modelo local simulado. Nesse caso, a liberação fictícia do briefing continua desabilitada para que a cobrança de teste siga pelo fluxo do Asaas.
+O modo Asaas opera o projeto `urbana-connect-hml-asaas`, com volumes próprios. Use um diretório, inventário e porta local de API distintos da prova padrão. A API deve ser construída a partir da versão do `urbana-connect` que aceita `ASAAS_PROXY_URL`. O proxy dedicado permite apenas conexões HTTPS a `api-sandbox.asaas.com`. Use `hml_acceptance: true` para verificar separadamente a infraestrutura privada do Sandbox com o modelo local simulado. Esse modelo só emite texto fixo. A cobrança pelo fluxo do Urbana requer o modelo de teste descrito abaixo. A liberação por fixture fica desabilitada em todo o modo Asaas.
 
 No arquivo de ambiente da stack, configure as imagens fixadas e a origem da API no loopback. No projeto `urbana-connect-hml` do Bitwarden Secrets Manager, armazene `ASAAS_API_KEY` do Sandbox e `ASAAS_WEBHOOK_TOKEN`, um valor hexadecimal independente de 64 caracteres. O controlador usa um token de máquina do Bitwarden. Guarde o token em um arquivo privado fora do Git. O comando abaixo carrega somente os dois valores no processo do Ansible. O Compose recebe a chave diretamente, sem interpolar o `$` em um arquivo de ambiente.
 
@@ -49,11 +49,25 @@ python3 hml/asaas/operate.py apply /caminho/seguro/inventory-asaas.yml \
   --token-file /caminho/seguro/token-bitwarden
 ```
 
-Use o mesmo comando com `pause` ou `resume` para operar o projeto. Depois de rotacionar uma credencial no Bitwarden, execute `apply` para aplicá-la ao container. O token do Bitwarden permanece no controlador.
+Em instalações anteriores a este procedimento, execute `apply` uma vez para atualizar os arquivos Compose. Depois, `pause` e `resume` operam os containers existentes sem acesso ao Bitwarden:
+
+```bash
+python3 hml/asaas/operate.py pause /caminho/seguro/inventory-asaas.yml
+python3 hml/asaas/operate.py resume /caminho/seguro/inventory-asaas.yml
+```
+
+Depois de rotacionar uma credencial no Bitwarden, execute `apply` para aplicá-la ao container. O token do Bitwarden permanece no controlador.
 
 O receptor `asaas-webhook:8080` fica na rede Docker privada `urbana-connect-hml-asaas_asaas_webhook_edge`. Para receber entregas reais após aprovação, conecte à rede um ingress TLS autorizado que encaminhe somente `POST /api/payments/asaas/webhook` ao receptor. Configure no Sandbox a URL HTTPS desse caminho, o mesmo token do webhook como `authToken` e o evento `PAYMENT_RECEIVED` para o Pix. Use um host dedicado ao callback. O receptor retorna 404 nos demais caminhos, inclusive nas interfaces do simulador e do briefing. A rota administrativa de prontidão responde apenas dentro do próprio receptor.
 
-Para o aceite do provedor, crie uma cobrança Pix para um cliente fictício pelo fluxo do Urbana, simule a confirmação no Asaas Sandbox e confira que a entrega do webhook libera o briefing para a mesma conversa. Os passos de publicação do ingress e registro do webhook são operações separadas da aplicação deste playbook.
+Para o aceite do provedor, aplique com `hml_acceptance: false`, um modelo de teste com suporte às ferramentas do Hermes e uma chave de teste do OpenRouter, seguindo os pré-requisitos acima. Depois da publicação autorizada do ingress e do registro do webhook:
+
+1. Inicie uma conversa fictícia no simulador da HML. Selecione o serviço, aceite os termos e preencha os dados fiscais de teste do contato quando o fluxo solicitar.
+2. Escolha Pix e confira no painel do Asaas Sandbox que o Urbana criou a cobrança para o contato fictício.
+3. Confirme a cobrança no Sandbox. No histórico de entregas, confira o evento `PAYMENT_RECEIVED` e a resposta HTTP de sucesso.
+4. Volte à mesma conversa e confirme que o briefing foi liberado e abre no navegador autorizado.
+
+A publicação do ingress e o registro do webhook são operações separadas do playbook. O merge em `hml` do Urbana Connect ainda dispara o workflow antigo para Kubernetes. A migração desse acionamento para a VPS faz parte da [issue #1](https://github.com/urbana-do-brasil/urbana-connect-infra/issues/1).
 
 ## Evidência de aceite
 
