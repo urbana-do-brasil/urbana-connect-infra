@@ -1,0 +1,24 @@
+services:
+  api:
+    environment:
+      BRIEFING_POC_FIXTURES_ENABLED: 'true'
+      HERMES_SESSION_TIMEOUT_MS: '120000'
+      HERMES_ACTIVE_TURN_LEASE_SECONDS: '180'
+      HERMES_POC_CLAIM_TTL: '180s'
+
+  hermes:
+    environment:
+      OPENAI_BASE_URL: http://model-proxy:18086/v1
+      OPENROUTER_BASE_URL: http://model-proxy:18086/v1
+      OPENROUTER_API_KEY: fixture-sem-acesso-externo
+      HTTP_PROXY: ''
+      HTTPS_PROXY: ''
+
+  model-proxy:
+    image: ${HERMES_IMAGE:?defina HERMES_IMAGE}
+    user: '10000:10000'
+    entrypoint: [python3, /fixture/model_fixture.py]
+    command: []
+    networks: !override [model_proxy]
+    volumes: !override
+      - ./model_fixture.py:/fixture/model_fixture.py:ro
