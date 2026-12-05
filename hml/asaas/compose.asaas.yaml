@@ -1,0 +1,49 @@
+services:
+  api:
+    depends_on:
+      asaas-egress:
+        condition: service_started
+    networks: [asaas_egress_internal, asaas_delivery]
+    environment:
+      ASAAS_ENABLED: 'true'
+      ASAAS_TRANSPORT: http
+      ASAAS_BASE_URL: https://api-sandbox.asaas.com
+      ASAAS_PROXY_URL: http://asaas-egress:3128
+      ASAAS_API_KEY: ${ASAAS_API_KEY:?carregue a chave do Asaas Sandbox pelo Bitwarden}
+      ASAAS_WEBHOOK_TOKEN: ${ASAAS_WEBHOOK_TOKEN:?carregue o token do webhook pelo Bitwarden}
+      BRIEFING_POC_FIXTURES_ENABLED: 'false'
+
+  asaas-egress:
+    image: ${PROXY_IMAGE:?defina PROXY_IMAGE}
+    restart: unless-stopped
+    cpus: 0.10
+    mem_limit: 128m
+    networks: [asaas_egress_internal, asaas_egress_external]
+    volumes:
+      - ./squid-asaas.conf:/etc/squid/squid.conf:ro
+
+  asaas-webhook:
+    image: ${ASAAS_WEBHOOK_IMAGE:?defina ASAAS_WEBHOOK_IMAGE}
+    restart: unless-stopped
+    cpus: 0.10
+    mem_limit: 64m
+    depends_on:
+      api:
+        condition: service_healthy
+    networks: [asaas_delivery, asaas_webhook_edge]
+    volumes:
+      - ./Caddyfile.asaas:/etc/caddy/Caddyfile:ro
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8080/-/ready]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+networks:
+  asaas_egress_internal:
+    internal: true
+  asaas_egress_external: {}
+  asaas_delivery:
+    internal: true
+  asaas_webhook_edge:
+    internal: true

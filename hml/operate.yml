@@ -1,0 +1,185 @@
+---
+- name: Operar a homologação isolada
+  hosts: hml
+  gather_facts: false
+  serial: 1
+  vars:
+    asaas_sandbox: "{{ hml_asaas_sandbox | default(false) | bool }}"
+    compose_project: "{{ 'urbana-connect-hml-asaas' if (asaas_sandbox | bool) else 'urbana-connect-hml' }}"
+    asaas_environment:
+      ASAAS_API_KEY: "{{ lookup('ansible.builtin.env', 'ASAAS_API_KEY') }}"
+      ASAAS_WEBHOOK_TOKEN: "{{ lookup('ansible.builtin.env', 'ASAAS_WEBHOOK_TOKEN') }}"
+    compose:
+      - docker
+      - compose
+      - --project-name
+      - "{{ compose_project }}"
+      - --project-directory
+      - "{{ hml_dir }}"
+      - --file
+      - "{{ hml_dir }}/compose.yaml"
+      - --env-file
+      - "{{ hml_env_file }}"
+    compose_files: >-
+      {{ compose + (['--file', hml_dir + '/compose.acceptance.yaml']
+         if (hml_acceptance | default(false) | bool) else [])
+         + (['--file', hml_dir + '/compose.asaas.yaml'] if (asaas_sandbox | bool) else []) }}
+  tasks:
+    - name: Validar destino e operação
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+          - hml_confirm_isolated | default(false) | bool
+          - >-
+            (ansible_connection | default('ssh') == 'ssh') or
+            (ansible_connection == 'local' and inventory_hostname == 'localhost' and
+            (hml_confirm_shared_host | default(false) | bool))
+          - hml_action | default('') in ['apply', 'pause', 'resume']
+          - hml_dir is defined and hml_dir is match('^/.+')
+          - hml_env_file is defined and hml_env_file is match('^/.+')
+        fail_msg: Use um destino SSH isolado ou localhost com a confirmação explícita da VPS compartilhada.
+
+    - name: Validar credenciais exclusivas do Asaas Sandbox
+      ansible.builtin.assert:
+        that:
+          - asaas_environment.ASAAS_API_KEY is match('^\\$aact_hmlg_[A-Za-z0-9]+$')
+          - asaas_environment.ASAAS_WEBHOOK_TOKEN is match('^[a-f0-9]{64}$')
+      no_log: true
+      when: asaas_sandbox | bool
+
+    - name: Verificar Docker e Compose no destino
+      ansible.builtin.command:
+        argv: "{{ item }}"
+      changed_when: false
+      loop:
+        - [docker, info, --format, "{% raw %}{{.ServerVersion}}{% endraw %}"]
+        - [docker, compose, version]
+
+    - name: Conferir arquivo de configuração do operador
+      ansible.builtin.stat:
+        path: "{{ hml_env_file }}"
+        get_checksum: false
+        get_mime: false
+        get_attributes: false
+      register: hml_env
+    - name: Exigir arquivo privado existente no destino
+      ansible.builtin.assert:
+        that:
+          - hml_env.stat.isreg | default(false)
+          - hml_env.stat.mode == '0600'
+        fail_msg: Prepare o arquivo de ambiente no destino com modo 0600.
+
+    - name: Instalar a configuração declarada
+      when: hml_action == 'apply'
+      block:
+        - name: Exigir a origem local do perfil compatível com Hermes
+          ansible.builtin.assert:
+            that: hml_hermes_source is defined and hml_hermes_source is match('^/.+')
+        - name: Criar diretórios exclusivos do projeto
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: directory
+            mode: '0700'
+          loop:
+            - "{{ hml_dir }}"
+            - "{{ hml_dir }}/profile"
+        - name: Instalar configuração do perfil Hermes
+          vars:
+            hermes_config: "{{ lookup('ansible.builtin.file', hml_hermes_source + '/profile/config.yaml.example', rstrip=false) }}"
+            fixture_model:
+              model:
+                base_url: http://model-proxy:18086/v1
+          ansible.builtin.copy:
+            content: >-
+              {{ ((hermes_config | from_yaml) | combine(fixture_model, recursive=true) | to_nice_yaml)
+                 if (hml_acceptance | default(false) | bool) else hermes_config }}
+            dest: "{{ hml_dir }}/profile/config.yaml"
+            mode: '0644'
+        - name: Copiar configuração e perfil
+          ansible.builtin.copy:
+            src: "{{ item.src }}"
+            dest: "{{ hml_dir }}/{{ item.dest }}"
+            mode: preserve
+          loop:
+            - {src: compose.yaml, dest: compose.yaml}
+            - {src: squid.conf, dest: squid.conf}
+            - {src: "{{ hml_hermes_source }}/profile/SOUL.md", dest: profile/SOUL.md}
+            - {src: "{{ hml_hermes_source }}/plugins/urbana-domain", dest: profile/}
+
+        - name: Instalar o provedor de inferência simulado para o aceite
+          ansible.builtin.copy:
+            src: "acceptance/{{ item }}"
+            dest: "{{ hml_dir }}/{{ item }}"
+            mode: '0644'
+          loop:
+            - compose.acceptance.yaml
+            - model_fixture.py
+          when: hml_acceptance | default(false) | bool
+
+        - name: Instalar a configuração do Asaas Sandbox
+          ansible.builtin.copy:
+            src: "asaas/{{ item }}"
+            dest: "{{ hml_dir }}/{{ item }}"
+            mode: '0644'
+          loop:
+            - compose.asaas.yaml
+            - squid-asaas.conf
+            - Caddyfile.asaas
+          when: asaas_sandbox | bool
+
+    - name: Validar Compose sem imprimir configuração ou segredos
+      ansible.builtin.command:
+        argv: "{{ compose_files + ['config', '--quiet'] }}"
+      environment: "{{ asaas_environment if (asaas_sandbox | bool) else {} }}"
+      no_log: "{{ asaas_sandbox | bool }}"
+      changed_when: false
+
+    - name: Listar containers em execução antes da operação
+      ansible.builtin.command:
+        argv: "{{ compose_files + ['ps', '--status', 'running', '--quiet'] }}"
+      environment: "{{ asaas_environment if (asaas_sandbox | bool) else {} }}"
+      no_log: "{{ asaas_sandbox | bool }}"
+      register: hml_before
+      changed_when: false
+
+    - name: Aplicar a configuração atual sem renovar volumes
+      ansible.builtin.command:
+        argv: "{{ compose_files + ['up', '--detach', '--wait', '--wait-timeout', '300', '--no-build', '--pull', 'missing'] }}"
+      environment: "{{ asaas_environment if (asaas_sandbox | bool) else {} }}"
+      no_log: "{{ asaas_sandbox | bool }}"
+      register: hml_apply
+      changed_when: hml_apply.stderr is search('(?m) (Created|Recreated|Started)(\\s|$)')
+      when: hml_action == 'apply'
+
+    - name: Pausar somente os containers deste projeto
+      ansible.builtin.command:
+        argv: "{{ compose_files + ['stop', '--timeout', '60'] }}"
+      environment: "{{ asaas_environment if (asaas_sandbox | bool) else {} }}"
+      no_log: "{{ asaas_sandbox | bool }}"
+      when: hml_action == 'pause' and hml_before.stdout_lines | length > 0
+
+    - name: Retomar os mesmos containers e aguardar saúde
+      ansible.builtin.command:
+        argv: "{{ compose_files + ['start', '--wait', '--wait-timeout', '300'] }}"
+      environment: "{{ asaas_environment if (asaas_sandbox | bool) else {} }}"
+      no_log: "{{ asaas_sandbox | bool }}"
+      register: hml_start
+      changed_when: hml_start.stderr is search('(?m) Started(\\s|$)')
+      when: hml_action == 'resume'
+
+    - name: Verificar o estado do projeto
+      ansible.builtin.command:
+        argv: "{{ compose_files + ['ps', '--status', 'running', '--services'] }}"
+      environment: "{{ asaas_environment if (asaas_sandbox | bool) else {} }}"
+      no_log: "{{ asaas_sandbox | bool }}"
+      register: hml_running
+      changed_when: false
+
+    - name: Confirmar o estado final esperado
+      ansible.builtin.assert:
+        that:
+          - >-
+            (hml_running.stdout_lines | sort) ==
+            ([] if hml_action == 'pause' else
+             (['api', 'hermes', 'model-proxy', 'mongodb'] +
+              (['asaas-egress', 'asaas-webhook'] if (asaas_sandbox | bool) else [])) | sort)
