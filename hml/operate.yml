@@ -15,7 +15,13 @@
       HML_MODEL_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/' + model_config_source, rstrip=false) | hash('sha256') }}"
       HML_ASAAS_SQUID_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/asaas/squid-asaas.conf', rstrip=false) | hash('sha256') }}"
       HML_ASAAS_WEBHOOK_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/asaas/Caddyfile.asaas', rstrip=false) | hash('sha256') }}"
-    apply_environment: "{{ config_digests | combine(asaas_environment if (asaas_sandbox | bool) else {}) }}"
+    api_image_override: "{{ lookup('ansible.builtin.env', 'API_IMAGE') }}"
+    openrouter_override: "{{ lookup('ansible.builtin.env', 'OPENROUTER_API_KEY') }}"
+    apply_environment: >-
+      {{ config_digests
+         | combine(asaas_environment if (asaas_sandbox | bool) else {})
+         | combine({'API_IMAGE': api_image_override} if api_image_override else {})
+         | combine({'OPENROUTER_API_KEY': openrouter_override} if ((asaas_sandbox | bool) and openrouter_override) else {}) }}
     compose:
       - docker
       - compose
