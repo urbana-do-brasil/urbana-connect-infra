@@ -11,6 +11,8 @@ services:
       ASAAS_PROXY_URL: http://asaas-egress:3128
       ASAAS_API_KEY:
       ASAAS_WEBHOOK_TOKEN:
+      FISCAL_FORM_BASE_URL: ${HML_ORIGIN:?defina HML_ORIGIN}
+      URBANA_POC_TERMS_BASE_URL: ${HML_ORIGIN:?defina HML_ORIGIN}
       BRIEFING_POC_FIXTURES_ENABLED: 'false'
 
   asaas-egress:
