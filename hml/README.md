@@ -82,7 +82,7 @@ No projeto `urbana-connect-hml` do Bitwarden Secrets Manager, armazene as quatro
 
 Quando as quatro estão ausentes, o `apply` segue sem o canal e registra isso na saída. Com qualquer combinação parcial, o `apply` falha antes de tocar nos containers.
 
-Na VPS com o canal WhatsApp habilitado, configure `HML_ORIGIN=https://app-hml.urbanadobrasil.com` e `BRIEFING_COOKIE_SECURE=true` no arquivo privado da stack e execute `apply`. O formulário fiscal, os termos, o briefing e o consentimento usam essa origem nos links. O cookie de sessão do briefing usa HTTPS. A publicação da API e a verificação de prontidão continuam na porta local definida em `HML_API_PORT`.
+Na VPS da Hostinger, configure `HML_ORIGIN=https://app-hml.urbanadobrasil.com`, `BRIEFING_COOKIE_SECURE=true` e `HML_API_PORT=18082` no arquivo privado da stack e execute `apply`. O formulário fiscal, os termos, o briefing e o consentimento usam a origem HTTPS. O cookie de sessão do briefing usa HTTPS e o deploy verifica a prontidão em `127.0.0.1:18082`. Para a prova isolada da issue #2, use o arquivo próprio com origem HTTP no loopback.
 
 O host `app-hml.urbanadobrasil.com` publica `GET`/`POST /api/webhook` e as páginas do cliente em `/pagamento/dados-fiscais/*`, `/fiscal-assets/*`, `/briefing/*`, `/briefing-assets/*`, `/consentimento-menores/*`, `/consentimento-assets/*` e `/termos/*`. Após o deploy, abra os links de uma contratação fictícia a partir de um navegador fora da VPS e confira a verificação de acesso do briefing.
 
