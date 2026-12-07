@@ -10,3 +10,7 @@ asaas-hml.urbanadobrasil.com {
         respond 404
     }
 }
+
+app-hml.urbanadobrasil.com {
+    reverse_proxy asaas-webhook:8080
+}

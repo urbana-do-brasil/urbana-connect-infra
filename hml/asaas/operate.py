@@ -10,6 +10,12 @@ SECRET_FORMATS = {
     "ASAAS_API_KEY": r"\$aact_hmlg_[A-Za-z0-9]+",
     "ASAAS_WEBHOOK_TOKEN": r"[a-f0-9]{64}",
 }
+WHATSAPP_SECRET_FORMATS = {
+    "WHATSAPP_ACCESS_TOKEN": r"EAA[A-Za-z0-9]{20,}",
+    "WHATSAPP_PHONE_NUMBER_ID": r"[0-9]{8,20}",
+    "WHATSAPP_VERIFY_TOKEN": r"[a-f0-9]{64}",
+    "WHATSAPP_APP_SECRET": r"[a-f0-9]{32}",
+}
 
 
 def read_bitwarden(executable, args, env):
@@ -33,14 +39,36 @@ def load_secrets(executable, token_file, project_name, *, openrouter=False):
         raise RuntimeError("O token deve listar exatamente um projeto com o nome informado.")
     project = matching_projects[0]["id"]
     secrets = read_bitwarden(executable, ["secret", "list", project], environment)
-    values = {}
     formats = SECRET_FORMATS | ({"OPENROUTER_API_KEY": r"sk-or-[A-Za-z0-9_-]+"} if openrouter else {})
+    values = select_secrets(secrets, project, formats)
+    whatsapp = select_optional_secrets(secrets, project, WHATSAPP_SECRET_FORMATS)
+    if whatsapp:
+        values |= whatsapp
+    else:
+        print("WhatsApp: credenciais ausentes no Bitwarden; canal desligado neste apply.", flush=True)
+    return values
+
+
+def select_secrets(secrets, project, formats):
+    values = {}
     for name, pattern in formats.items():
         matches = [item for item in secrets if item["key"] == name and item["projectId"] == project]
         if len(matches) != 1 or not re.fullmatch(pattern, matches[0]["value"]):
-            raise RuntimeError(f"O projeto deve conter um único {name} com formato válido para Sandbox.")
+            raise RuntimeError(f"O projeto deve conter um único {name} com formato válido.")
         values[name] = matches[0]["value"]
     return values
+
+
+def select_optional_secrets(secrets, project, formats):
+    present = [name for name in formats
+               if any(item["key"] == name and item["projectId"] == project for item in secrets)]
+    if not present:
+        return {}
+    if len(present) != len(formats):
+        missing = sorted(set(formats) - set(present))
+        raise RuntimeError("O projeto deve conter as quatro credenciais do WhatsApp ou nenhuma; faltam: "
+                           + ", ".join(missing))
+    return select_secrets(secrets, project, formats)
 
 
 def main():
