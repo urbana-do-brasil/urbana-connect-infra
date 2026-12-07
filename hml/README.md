@@ -42,7 +42,7 @@ O script semeia no MongoDB apenas a liberação fictícia do briefing. A convers
 
 O modo Asaas opera o projeto `urbana-connect-hml-asaas`, com volumes próprios. Use um diretório, inventário e porta local de API distintos da prova padrão. A API deve ser construída a partir da versão do `urbana-connect` que aceita `ASAAS_PROXY_URL`. O proxy dedicado permite apenas conexões HTTPS a `api-sandbox.asaas.com`. Use `hml_acceptance: true` para verificar separadamente a infraestrutura privada do Sandbox com o modelo local simulado. Esse modelo só emite texto fixo. A cobrança pelo fluxo do Urbana requer o modelo de teste descrito abaixo. A liberação por fixture fica desabilitada em todo o modo Asaas.
 
-No arquivo de ambiente da stack, configure as imagens fixadas e a origem da API no loopback. No projeto `urbana-connect-hml` do Bitwarden Secrets Manager, armazene `ASAAS_API_KEY` do Sandbox e `ASAAS_WEBHOOK_TOKEN`, um valor hexadecimal independente de 64 caracteres. O controlador usa um token de máquina do Bitwarden. Guarde o token em um arquivo privado fora do Git. O comando abaixo carrega somente os dois valores no processo do Ansible. O Compose recebe a chave diretamente, sem interpolar o `$` em um arquivo de ambiente.
+No arquivo de ambiente da stack, configure as imagens fixadas e a origem da API no loopback. No projeto `urbana-connect-hml` do Bitwarden Secrets Manager, armazene `ASAAS_API_KEY` do Sandbox, `ASAAS_WEBHOOK_TOKEN` (64 hex), `OPERATOR_PANEL_API_TOKEN` e `BRIEFING_ARCHITECT_TOKEN` (64 hex cada), além das quatro credenciais `WHATSAPP_*`. O controlador usa um token de máquina do Bitwarden. Guarde o token em um arquivo privado fora do Git. O comando abaixo carrega os segredos no processo do Ansible. O Compose recebe as chaves diretamente, sem interpolar o `$` em um arquivo de ambiente.
 
 ```bash
 python3 hml/asaas/operate.py apply /caminho/seguro/inventory-asaas.yml \
@@ -59,6 +59,12 @@ python3 hml/asaas/operate.py resume /caminho/seguro/inventory-asaas.yml
 Depois de rotacionar uma credencial no Bitwarden, execute `apply` para aplicá-la ao container. O token do Bitwarden permanece no controlador.
 
 O receptor `asaas-webhook:8080` fica na rede Docker privada `urbana-connect-hml-asaas_asaas_webhook_edge`. Para receber entregas reais após aprovação, conecte à rede um ingress TLS autorizado que encaminhe somente `POST /api/payments/asaas/webhook` ao receptor. Configure no Sandbox a URL HTTPS desse caminho, o mesmo token do webhook como `authToken` e o evento `PAYMENT_RECEIVED` para o Pix. Use um host dedicado ao callback. O receptor retorna 404 nos demais caminhos, inclusive nas interfaces do simulador e do briefing. A rota administrativa de prontidão responde apenas dentro do próprio receptor.
+
+### Painel da arquiteta
+
+O projeto Asaas publica o painel em `/painel` (operador) e `/painel/revisao` (arquiteta). A imagem `PAINEL_IMAGE` é publicada pelo workflow da aplicação como `ghcr.io/urbana-do-brasil/urbana-connect-painel:hml-<sha>`. O `ssh-deploy.py` resolve o digest e passa ao `operate.py`; o painel usa a rede do receptor e um alias `urbana-connect` para a API. O receptor encaminha apenas `/painel*`, `/assets/*`, `/api/operator/*` e `/api/briefing/architect/*`.
+
+O painel roda como UID 101; a imagem ajusta `/etc/nginx/conf.d` para o entrypoint. O `OPERATOR_PANEL_API_TOKEN` é digitado no painel do operador; o `BRIEFING_ARCHITECT_TOKEN` no painel de revisão. O `stack.env` define `SCHEDULING_BOOKING_URL` (pode ser fictício no ensaio) e `PANEL_POC_TOKEN`, um valor interno das rotas POC do nginx. O `ssh-deploy.py` versionado em `hml/asaas/ssh-deploy.py` deve ser instalado no destino como o comando forçado da chave de deploy, modo 700.
 
 Para o aceite do provedor, aplique com `hml_acceptance: false`, um modelo de teste com suporte às ferramentas do Hermes e uma chave de teste do OpenRouter, seguindo os pré-requisitos acima. Depois da publicação autorizada do ingress e do registro do webhook:
 

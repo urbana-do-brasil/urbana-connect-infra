@@ -58,6 +58,15 @@
 		reverse_proxy api:8081
 	}
 
+	# Architect and operator panels. The browser presents its own bearer
+	# token; the panel nginx forwards only the operator/architect API paths.
+	@app_panel {
+		path /painel /painel/* /assets/* /api/operator/* /api/briefing/architect/*
+	}
+	handle @app_panel {
+		reverse_proxy panel:8080
+	}
+
 	handle {
 		respond 404
 	}

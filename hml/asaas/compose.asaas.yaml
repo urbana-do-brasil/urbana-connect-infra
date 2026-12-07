@@ -3,7 +3,10 @@ services:
     depends_on:
       asaas-egress:
         condition: service_started
-    networks: [asaas_egress_internal, asaas_delivery]
+    networks:
+      asaas_egress_internal: {}
+      asaas_delivery:
+        aliases: [urbana-connect]
     environment:
       ASAAS_ENABLED: 'true'
       ASAAS_TRANSPORT: http
@@ -21,6 +24,25 @@ services:
       MINORS_CONSENT_PAGE_BASE_URL: ${HML_ORIGIN:?defina HML_ORIGIN}
       BRIEFING_COOKIE_SECURE: ${BRIEFING_COOKIE_SECURE:-false}
       BRIEFING_POC_FIXTURES_ENABLED: 'false'
+      OPERATOR_PANEL_ENABLED: 'true'
+      OPERATOR_PANEL_API_TOKEN: ${OPERATOR_PANEL_API_TOKEN:?defina OPERATOR_PANEL_API_TOKEN}
+      BRIEFING_ARCHITECT_MODE: local-simulated
+      BRIEFING_DEFAULT_ARCHITECT_ID: arquiteta-hml
+      BRIEFING_ARCHITECT_ID: arquiteta-hml
+      BRIEFING_ARCHITECT_TOKEN: ${BRIEFING_ARCHITECT_TOKEN:?defina BRIEFING_ARCHITECT_TOKEN}
+      SCHEDULING_ENABLED: 'true'
+      SCHEDULING_BOOKING_URL: ${SCHEDULING_BOOKING_URL:-https://calendar.app.google/exemplo}
+      SCHEDULING_DISPATCH_ENABLED: 'true'
+      SCHEDULING_SCHEDULER_ENABLED: 'true'
+
+  panel:
+    image: ${PAINEL_IMAGE:?defina PAINEL_IMAGE}
+    restart: unless-stopped
+    cpus: 0.20
+    mem_limit: 128m
+    environment:
+      HERMES_POC_API_TOKEN: ${PANEL_POC_TOKEN:-painel-hml-dummy-token-0000000000000000}
+    networks: [asaas_delivery, asaas_webhook_edge]
 
   asaas-egress:
     image: ${PROXY_IMAGE:?defina PROXY_IMAGE}
