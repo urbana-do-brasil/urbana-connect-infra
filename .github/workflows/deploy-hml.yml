@@ -1,0 +1,61 @@
+name: Implantar homologação na VPS
+
+on:
+  workflow_call:
+    inputs:
+      action:
+        type: string
+        required: true
+      revision:
+        description: Commit da aplicação já integrado em hml
+        type: string
+        required: true
+    secrets:
+      ssh_host:
+        required: true
+      ssh_known_host:
+        required: true
+      ssh_key:
+        required: true
+
+permissions:
+  contents: read
+  packages: read
+
+concurrency:
+  group: urbana-connect-hml-vps
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.repository == 'urbana-do-brasil/urbana-connect' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: homolog
+    steps:
+      - name: Acionar o Ansible pela chave SSH restrita
+        env:
+          ACTION: ${{ inputs.action }}
+          APP_REVISION: ${{ inputs.revision }}
+          SSH_HOST: ${{ secrets.ssh_host }}
+          SSH_KNOWN_HOST: ${{ secrets.ssh_known_host }}
+          SSH_KEY: ${{ secrets.ssh_key }}
+          GHCR_USER: ${{ github.actor }}
+          GHCR_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$ACTION" == check || "$ACTION" == apply ]]
+          [[ "$APP_REVISION" =~ ^[0-9a-f]{40}$ ]]
+          [[ "$SSH_HOST" =~ ^[a-zA-Z0-9][a-zA-Z0-9.-]+$ ]]
+          [[ "$GHCR_USER" =~ ^[a-zA-Z0-9_-]+(\[bot\])?$ ]]
+          private="$(mktemp -d)"
+          trap 'rm -rf "$private"' EXIT
+          umask 077
+          printf '%s\n' "$SSH_KEY" > "$private/id"
+          printf '%s\n' "$SSH_KNOWN_HOST" > "$private/known_hosts"
+          printf '%s\n' "$GHCR_TOKEN" | ssh -T -i "$private/id" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$private/known_hosts" -o GlobalKnownHostsFile=/dev/null \
+            -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=3 \
+            -- "openbot@$SSH_HOST" "$ACTION $APP_REVISION $GHCR_USER"

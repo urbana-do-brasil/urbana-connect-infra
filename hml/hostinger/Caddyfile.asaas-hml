@@ -1,0 +1,12 @@
+asaas-hml.urbanadobrasil.com {
+    @asaas {
+        method POST
+        path /api/payments/asaas/webhook
+    }
+    handle @asaas {
+        reverse_proxy asaas-webhook:8080
+    }
+    handle {
+        respond 404
+    }
+}

@@ -22,7 +22,7 @@ def read_bitwarden(executable, args, env):
         raise RuntimeError("O Bitwarden retornou uma resposta inválida.") from None
 
 
-def load_secrets(executable, token_file, project_name):
+def load_secrets(executable, token_file, project_name, *, openrouter=False):
     token = token_file.read_text().strip()
     if not token or any(char.isspace() for char in token):
         raise RuntimeError("O arquivo deve conter um único token de máquina do Bitwarden.")
@@ -34,7 +34,8 @@ def load_secrets(executable, token_file, project_name):
     project = matching_projects[0]["id"]
     secrets = read_bitwarden(executable, ["secret", "list", project], environment)
     values = {}
-    for name, pattern in SECRET_FORMATS.items():
+    formats = SECRET_FORMATS | ({"OPENROUTER_API_KEY": r"sk-or-[A-Za-z0-9_-]+"} if openrouter else {})
+    for name, pattern in formats.items():
         matches = [item for item in secrets if item["key"] == name and item["projectId"] == project]
         if len(matches) != 1 or not re.fullmatch(pattern, matches[0]["value"]):
             raise RuntimeError(f"O projeto deve conter um único {name} com formato válido para Sandbox.")
@@ -50,6 +51,9 @@ def main():
     parser.add_argument("--project", default="urbana-connect-hml")
     parser.add_argument("--bws", default="bws")
     parser.add_argument("--ansible", default="ansible-playbook")
+    parser.add_argument("--openrouter", action="store_true", help="Carrega a chave do modelo no apply.")
+    parser.add_argument("--api-image", help="Sobrescreve API_IMAGE no apply, sem gravar segredos.")
+    parser.add_argument("--hermes-source", type=Path, help="Usa o perfil Hermes da revisão da aplicação.")
     args = parser.parse_args()
     environment = {key: value for key, value in os.environ.items()
                    if key not in SECRET_FORMATS and key != "BWS_ACCESS_TOKEN"}
@@ -57,12 +61,16 @@ def main():
         if args.token_file is None:
             parser.error("apply requer --token-file")
         try:
-            environment.update(load_secrets(args.bws, args.token_file, args.project))
+            environment.update(load_secrets(args.bws, args.token_file, args.project, openrouter=args.openrouter))
         except (OSError, subprocess.TimeoutExpired, RuntimeError) as error:
             raise SystemExit(error) from None
+        if args.api_image:
+            environment["API_IMAGE"] = args.api_image
     playbook = Path(__file__).resolve().parents[1] / "operate.yml"
     command = [args.ansible, "-i", str(args.inventory), str(playbook),
                "-e", "hml_asaas_sandbox=true", "-e", "hml_action=" + args.action]
+    if args.hermes_source is not None:
+        command.extend(["-e", json.dumps({"hml_hermes_source": str(args.hermes_source.resolve())})])
     os.execvpe(args.ansible, command, environment)
 
 
