@@ -14,6 +14,9 @@
       WHATSAPP_PHONE_NUMBER_ID: "{{ lookup('ansible.builtin.env', 'WHATSAPP_PHONE_NUMBER_ID') | default('', true) }}"
       WHATSAPP_VERIFY_TOKEN: "{{ lookup('ansible.builtin.env', 'WHATSAPP_VERIFY_TOKEN') | default('', true) }}"
       WHATSAPP_APP_SECRET: "{{ lookup('ansible.builtin.env', 'WHATSAPP_APP_SECRET') | default('', true) }}"
+    panel_environment:
+      OPERATOR_PANEL_API_TOKEN: "{{ lookup('ansible.builtin.env', 'OPERATOR_PANEL_API_TOKEN') | default('', true) }}"
+      BRIEFING_ARCHITECT_TOKEN: "{{ lookup('ansible.builtin.env', 'BRIEFING_ARCHITECT_TOKEN') | default('', true) }}"
     is_apply: "{{ hml_action == 'apply' }}"
     model_config_source: "{{ 'acceptance/model_fixture.py' if (hml_acceptance | default(false) | bool) else 'squid.conf' }}"
     config_digests:
@@ -21,12 +24,15 @@
       HML_ASAAS_SQUID_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/asaas/squid-asaas.conf', rstrip=false) | hash('sha256') }}"
       HML_ASAAS_WEBHOOK_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/asaas/Caddyfile.asaas', rstrip=false) | hash('sha256') }}"
     api_image_override: "{{ lookup('ansible.builtin.env', 'API_IMAGE') }}"
+    panel_image_override: "{{ lookup('ansible.builtin.env', 'PAINEL_IMAGE') }}"
     openrouter_override: "{{ lookup('ansible.builtin.env', 'OPENROUTER_API_KEY') }}"
     apply_environment: >-
       {{ config_digests
          | combine(asaas_environment if (asaas_sandbox | bool) else {})
          | combine(whatsapp_environment if (asaas_sandbox | bool) else {})
+         | combine(panel_environment if (asaas_sandbox | bool) else {})
          | combine({'API_IMAGE': api_image_override} if api_image_override else {})
+         | combine({'PAINEL_IMAGE': panel_image_override} if ((asaas_sandbox | bool) and panel_image_override) else {})
          | combine({'OPENROUTER_API_KEY': openrouter_override} if ((asaas_sandbox | bool) and openrouter_override) else {}) }}
     compose:
       - docker
@@ -74,6 +80,16 @@
           - whatsapp_environment.WHATSAPP_PHONE_NUMBER_ID is match('^$|^[0-9]{8,20}$')
           - whatsapp_environment.WHATSAPP_VERIFY_TOKEN is match('^$|^[a-f0-9]{64}$')
           - whatsapp_environment.WHATSAPP_APP_SECRET is match('^$|^[a-f0-9]{32}$')
+      no_log: true
+      when: (asaas_sandbox | bool) and (is_apply | bool)
+
+    - name: Validar credenciais do painel e imagem publicada
+      ansible.builtin.assert:
+        that:
+          - panel_environment.OPERATOR_PANEL_API_TOKEN is match('^[a-f0-9]{64}$')
+          - panel_environment.BRIEFING_ARCHITECT_TOKEN is match('^[a-f0-9]{64}$')
+          - panel_image_override is match('^ghcr[.]io/.+@sha256:[0-9a-f]{64}$')
+        fail_msg: O apply exige os dois tokens do painel e a imagem do painel por digest.
       no_log: true
       when: (asaas_sandbox | bool) and (is_apply | bool)
 

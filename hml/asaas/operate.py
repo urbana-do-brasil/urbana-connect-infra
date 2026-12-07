@@ -9,6 +9,8 @@ from pathlib import Path
 SECRET_FORMATS = {
     "ASAAS_API_KEY": r"\$aact_hmlg_[A-Za-z0-9]+",
     "ASAAS_WEBHOOK_TOKEN": r"[a-f0-9]{64}",
+    "OPERATOR_PANEL_API_TOKEN": r"[a-f0-9]{64}",
+    "BRIEFING_ARCHITECT_TOKEN": r"[a-f0-9]{64}",
 }
 WHATSAPP_SECRET_FORMATS = {
     "WHATSAPP_ACCESS_TOKEN": r"EAA[A-Za-z0-9]{20,}",
@@ -81,6 +83,7 @@ def main():
     parser.add_argument("--ansible", default="ansible-playbook")
     parser.add_argument("--openrouter", action="store_true", help="Carrega a chave do modelo no apply.")
     parser.add_argument("--api-image", help="Sobrescreve API_IMAGE no apply, sem gravar segredos.")
+    parser.add_argument("--panel-image", help="Sobrescreve PAINEL_IMAGE no apply, sem gravar segredos.")
     parser.add_argument("--hermes-source", type=Path, help="Usa o perfil Hermes da revisão da aplicação.")
     args = parser.parse_args()
     environment = {key: value for key, value in os.environ.items()
@@ -94,6 +97,8 @@ def main():
             raise SystemExit(error) from None
         if args.api_image:
             environment["API_IMAGE"] = args.api_image
+        if args.panel_image:
+            environment["PAINEL_IMAGE"] = args.panel_image
     playbook = Path(__file__).resolve().parents[1] / "operate.yml"
     command = [args.ansible, "-i", str(args.inventory), str(playbook),
                "-e", "hml_asaas_sandbox=true", "-e", "hml_action=" + args.action]
