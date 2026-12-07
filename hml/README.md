@@ -67,7 +67,26 @@ Para o aceite do provedor, aplique com `hml_acceptance: false`, um modelo de tes
 3. Confirme a cobrança no Sandbox. No histórico de entregas, confira o evento `PAYMENT_RECEIVED` e a resposta HTTP de sucesso.
 4. Volte à mesma conversa e confirme que o briefing foi liberado e abre no navegador autorizado.
 
-A publicação do ingress e o registro do webhook são operações separadas do playbook. O merge em `hml` do Urbana Connect ainda dispara o workflow antigo para Kubernetes. A migração desse acionamento para a VPS faz parte da [issue #1](https://github.com/urbana-do-brasil/urbana-connect-infra/issues/1).
+A publicação do ingress e o registro do webhook são operações separadas do playbook. O merge em `hml` do Urbana Connect publica a imagem; a implantação sob demanda chama o Ansible na VPS e aplica o resultado. A migração desse acionamento está descrita na [issue #1](https://github.com/urbana-do-brasil/urbana-connect-infra/issues/1).
+
+## WhatsApp Cloud API (Meta)
+
+O mesmo overlay `compose.asaas.yaml` liga o canal oficial do WhatsApp na homologação. O proxy `asaas-egress` passa a permitir `graph.facebook.com` além do Asaas Sandbox. A API envia pela Graph API através de `WHATSAPP_PROXY_URL` e recebe eventos em `POST /api/webhook`.
+
+No projeto `urbana-connect-hml` do Bitwarden Secrets Manager, armazene as quatro credenciais, todas ou nenhuma:
+
+- `WHATSAPP_ACCESS_TOKEN`: token de usuário de sistema com acesso ao número de teste.
+- `WHATSAPP_PHONE_NUMBER_ID`: identificador do número no WhatsApp Business.
+- `WHATSAPP_VERIFY_TOKEN`: valor hexadecimal de 64 caracteres criado por você para o desafio `GET`.
+- `WHATSAPP_APP_SECRET`: App Secret do aplicativo da Meta, 32 caracteres hexadecimais, usado na assinatura `X-Hub-Signature-256`.
+
+Quando as quatro estão ausentes, o `apply` segue sem o canal e registra isso na saída. Com qualquer combinação parcial, o `apply` falha antes de tocar nos containers.
+
+A origem pública usada nos links precisa constar em `HML_ORIGIN`. O host `app-hml.urbanadobrasil.com` encaminha ao receptor privado apenas `GET`/`POST /api/webhook`, `/pagamento/dados-fiscais/*`, `/fiscal-assets/*`, `/briefing/*`, `/briefing-assets/*`, `/consentimento-menores/*`, `/consentimento-assets/*` e `/termos/*`. Os demais caminhos respondem 404 no receptor.
+
+Depois do `apply`, registre no aplicativo da Meta a URL `https://app-hml.urbanadobrasil.com/api/webhook`, o mesmo `WHATSAPP_VERIFY_TOKEN` e a inscrição no campo `messages`. O número de teste da Meta só envia para até cinco destinatários verificados, e o token temporário expira em 24 horas; use um token de usuário de sistema para o ciclo de homologação.
+
+O webhook responde depois do turno do Hermes. Um turno acima de 20 segundos faz a Meta reenviar o mesmo evento; a aplicação deduplica pelo id da mensagem, mas o primeiro envio pode atrasar. Para lotes maiores, evolua para confirmação imediata com processamento assíncrono.
 
 ## Evidência de aceite
 

@@ -9,6 +9,11 @@
     asaas_environment:
       ASAAS_API_KEY: "{{ lookup('ansible.builtin.env', 'ASAAS_API_KEY') }}"
       ASAAS_WEBHOOK_TOKEN: "{{ lookup('ansible.builtin.env', 'ASAAS_WEBHOOK_TOKEN') }}"
+    whatsapp_environment:
+      WHATSAPP_ACCESS_TOKEN: "{{ lookup('ansible.builtin.env', 'WHATSAPP_ACCESS_TOKEN') | default('', true) }}"
+      WHATSAPP_PHONE_NUMBER_ID: "{{ lookup('ansible.builtin.env', 'WHATSAPP_PHONE_NUMBER_ID') | default('', true) }}"
+      WHATSAPP_VERIFY_TOKEN: "{{ lookup('ansible.builtin.env', 'WHATSAPP_VERIFY_TOKEN') | default('', true) }}"
+      WHATSAPP_APP_SECRET: "{{ lookup('ansible.builtin.env', 'WHATSAPP_APP_SECRET') | default('', true) }}"
     is_apply: "{{ hml_action == 'apply' }}"
     model_config_source: "{{ 'acceptance/model_fixture.py' if (hml_acceptance | default(false) | bool) else 'squid.conf' }}"
     config_digests:
@@ -20,6 +25,7 @@
     apply_environment: >-
       {{ config_digests
          | combine(asaas_environment if (asaas_sandbox | bool) else {})
+         | combine(whatsapp_environment if (asaas_sandbox | bool) else {})
          | combine({'API_IMAGE': api_image_override} if api_image_override else {})
          | combine({'OPENROUTER_API_KEY': openrouter_override} if ((asaas_sandbox | bool) and openrouter_override) else {}) }}
     compose:
@@ -57,6 +63,17 @@
         that:
           - asaas_environment.ASAAS_API_KEY is match('^\\$aact_hmlg_[A-Za-z0-9]+$')
           - asaas_environment.ASAAS_WEBHOOK_TOKEN is match('^[a-f0-9]{64}$')
+      no_log: true
+      when: (asaas_sandbox | bool) and (is_apply | bool)
+
+    - name: Validar credenciais do canal WhatsApp quando configuradas
+      ansible.builtin.assert:
+        that:
+          - (whatsapp_environment | dict2items | rejectattr('value', 'eq', '') | list | length) in [0, 4]
+          - whatsapp_environment.WHATSAPP_ACCESS_TOKEN is match('^$|^EAA[A-Za-z0-9]{20,}$')
+          - whatsapp_environment.WHATSAPP_PHONE_NUMBER_ID is match('^$|^[0-9]{8,20}$')
+          - whatsapp_environment.WHATSAPP_VERIFY_TOKEN is match('^$|^[a-f0-9]{64}$')
+          - whatsapp_environment.WHATSAPP_APP_SECRET is match('^$|^[a-f0-9]{32}$')
       no_log: true
       when: (asaas_sandbox | bool) and (is_apply | bool)
 

@@ -3,6 +3,9 @@
 	auto_https off
 }
 
+# Public edge of the homologation stack. Paperclip's Caddy terminates TLS and
+# forwards only the homologation hosts here; everything outside the matchers
+# below answers 404.
 :8080 {
 	@readiness {
 		path /-/ready
@@ -13,13 +16,44 @@
 		respond 200
 	}
 
-	@webhook {
+	@asaas {
 		method POST
 		path /api/payments/asaas/webhook
 	}
-	handle @webhook {
+	handle @asaas {
 		request_body {
 			max_size 1MB
+		}
+		reverse_proxy api:8081
+	}
+
+	@meta_verify {
+		method GET
+		path /api/webhook
+	}
+	handle @meta_verify {
+		reverse_proxy api:8081
+	}
+
+	@meta_event {
+		method POST
+		path /api/webhook
+	}
+	handle @meta_event {
+		request_body {
+			max_size 1MB
+		}
+		reverse_proxy api:8081
+	}
+
+	# Token-protected pages the WhatsApp conversation sends to the customer:
+	# fiscal form, private briefing, minors consent and the service terms.
+	@app_pages {
+		path /pagamento/dados-fiscais/* /fiscal-assets/* /briefing/* /briefing-assets/* /consentimento-menores/* /consentimento-assets/* /termos/*
+	}
+	handle @app_pages {
+		request_body {
+			max_size 20MB
 		}
 		reverse_proxy api:8081
 	}
