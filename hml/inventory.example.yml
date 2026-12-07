@@ -1,0 +1,11 @@
+---
+hml:
+  hosts:
+    hml-teste:
+      ansible_host: 192.0.2.10
+      ansible_user: operador
+      hml_confirm_isolated: false
+      hml_asaas_sandbox: false
+      hml_dir: /home/operador/urbana-connect-hml
+      hml_env_file: /home/operador/.config/urbana-connect-hml.env
+      hml_hermes_source: /caminho/local/urbana-connect/integrations/hermes-agent
