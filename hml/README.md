@@ -148,3 +148,18 @@ O webhook responde depois do turno do Hermes. Um turno acima de 20 segundos faz 
 3. Reaplique com as mesmas imagens. Confira que os volumes mantiveram as mesmas datas de criação e que a projeção, o download e a sessão continuam acessíveis.
 4. Pause. Registre que não há containers do projeto em execução, que a API ficou indisponível e que os três volumes continuam presentes. Retome, verifique a saúde e consulte o mesmo alias, anexo e sessão. O histórico e o vínculo precisam permanecer, a sessão privada deve funcionar com o cookie original, o download deve ter o mesmo SHA-256 e os volumes devem ser os mesmos. Faça a comparação antes de enviar um novo turno, para evitar confundir persistência com uma eventual rotação de sessão.
 5. Anexe os resultados das duas aplicações e da pausa/retomada, os estados dos serviços e as comparações. Não publique tokens, cookies, configuração expandida ou logs integrais.
+
+### Aviso de atendimento humano por e-mail
+
+No QA do Asaas, informe a conta principal em `HML_HANDOFF_MAIL_LOGIN`, o
+remetente autorizado em `HML_HANDOFF_MAIL_FROM` e a caixa interna em
+`HML_HANDOFF_MAIL_TO`. A conta autenticada e o remetente podem ser diferentes
+quando o Google Workspace autoriza o alias no campo De.
+
+Guarde a senha de app com 16 letras, sem espaços, como
+`URBANA_HML_SMTP_APP_PASSWORD` no projeto Bitwarden da homologação. Habilite com
+`HML_HANDOFF_EMAIL_ENABLED=true` depois de configurar esses valores e aplicar
+uma imagem da API com suporte ao remetente separado. O proxy permite apenas
+um túnel para `smtp.gmail.com:587` para esse envio. O aviso vem desativado e
+pode ser desativado novamente no QA ajustando a opção para `false` e
+reaplicando a stack.
