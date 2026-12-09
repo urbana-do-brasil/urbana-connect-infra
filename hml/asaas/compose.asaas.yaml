@@ -9,6 +9,7 @@ services:
         aliases: [urbana-connect]
     environment:
       ASAAS_ENABLED: 'true'
+      MONGODB_URI: 'mongodb://mongodb:27017/${HML_QA_MONGODB_DATABASE:-urbana-connect-hml}?replicaSet=rs0&retryWrites=true&w=majority'
       ASAAS_TRANSPORT: http
       ASAAS_BASE_URL: https://api-sandbox.asaas.com
       ASAAS_PROXY_URL: http://asaas-egress:3128
@@ -34,6 +35,12 @@ services:
       SCHEDULING_BOOKING_URL: ${SCHEDULING_BOOKING_URL:-https://calendar.app.google/exemplo}
       SCHEDULING_DISPATCH_ENABLED: 'true'
       SCHEDULING_SCHEDULER_ENABLED: 'true'
+      NOTICES_ENABLED: ${NOTICES_ENABLED:-false}
+      NOTICES_DISPATCH_ENABLED: ${NOTICES_DISPATCH_ENABLED:-false}
+      NOTICES_TRANSPORT: ${NOTICES_TRANSPORT:-disabled}
+      NOTICES_LOCATOR_KEY: ${NOTICES_LOCATOR_KEY:-}
+      URBANA_NOTICES_META_PHONE_NUMBER_ID: ${WHATSAPP_PHONE_NUMBER_ID:?defina WHATSAPP_PHONE_NUMBER_ID}
+      JAVA_TOOL_OPTIONS: ${HML_ASAAS_API_JAVA_TOOL_OPTIONS:-}
 
   panel:
     image: ${PAINEL_IMAGE:?defina PAINEL_IMAGE}
