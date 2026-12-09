@@ -17,6 +17,7 @@ APP_URL = "https://github.com/urbana-do-brasil/urbana-connect.git"
 IMAGE = "ghcr.io/urbana-do-brasil/urbana-connect"
 HERMES_IMAGE = "ghcr.io/urbana-do-brasil/urbana-hermes-resume"
 HERMES_WORKFLOW = ".github/workflows/hermes-hml.yml"
+INVENTORY = ROOT / "inventory-main.yml"
 
 
 def run(*args, **kwargs):
@@ -57,7 +58,7 @@ def deploy(action, revision, registry_user, registry_token):
                         hermes_image = resolve_digest(HERMES_IMAGE, tag, env)
                         run("docker", "pull", hermes_image, env=env)
                         print(f"Homologação principal: download do Hermes verificado para {hermes_image}.")
-                run(str(ROOT / "ansible-playbook"), "-i", str(ROOT / "inventory.yml"),
+                run(str(ROOT / "ansible-playbook"), "-i", str(INVENTORY),
                     str(ROOT / "infra/hml/operate.yml"), "--syntax-check",
                     "-e", "hml_action=apply", env=env)
                 print(f"SSH, Ansible e GHCR verificados para {image}.")
@@ -68,17 +69,15 @@ def deploy(action, revision, registry_user, registry_token):
                 "integrations/hermes-agent", cwd=ROOT / "application.git", env=env)
             run("tar", "-xf", str(archive), "-C", temp)
             run("docker", "pull", image, env=env)
-            run(sys.executable, str(ROOT / "infra/hml/asaas/operate.py"),
-                "apply", str(ROOT / "inventory.yml"),
-                "--token-file", str(ROOT / "bitwarden.token"),
-                "--bws", str(ROOT / "bws"), "--ansible", str(ROOT / "ansible-playbook"),
-                "--openrouter", "--api-image", image,
-                "--hermes-source", str(work / "integrations/hermes-agent"), env=env)
+            run(str(ROOT / "ansible-playbook"), "-i", str(INVENTORY), str(ROOT / "infra/hml/operate.yml"),
+                "-e", "hml_action=apply", "-e", "hml_asaas_sandbox=false",
+                "-e", json.dumps({"hml_hermes_source": str(work / "integrations/hermes-agent")}),
+                env=env | {"API_IMAGE": image})
 
-            with urlopen("http://127.0.0.1:18082/api/v1/readiness", timeout=10) as result:
+            with urlopen("http://127.0.0.1:18081/api/v1/readiness", timeout=10) as result:
                 if result.status != 200 or result.read().strip() != b"READY":
                     raise RuntimeError("A API de homologação não confirmou prontidão.")
-            state = ROOT / "deployed-image"
+            state = ROOT / "deployed-image-main"
             temporary_state = work / "deployed-image"
             temporary_state.write_text(image + "\n")
             temporary_state.replace(state)

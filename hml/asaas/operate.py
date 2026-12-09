@@ -85,7 +85,11 @@ def main():
     parser.add_argument("--api-image", help="Sobrescreve API_IMAGE no apply, sem gravar segredos.")
     parser.add_argument("--panel-image", help="Sobrescreve PAINEL_IMAGE no apply, sem gravar segredos.")
     parser.add_argument("--hermes-source", type=Path, help="Usa o perfil Hermes da revisão da aplicação.")
+    parser.add_argument("--hermes-rollback", action="store_true",
+                        help="Usa a imagem reserva aprovada no apply.")
     args = parser.parse_args()
+    if args.hermes_rollback and args.action != "apply":
+        parser.error("--hermes-rollback requer apply")
     environment = {key: value for key, value in os.environ.items()
                    if key not in SECRET_FORMATS and key != "BWS_ACCESS_TOKEN"}
     if args.action == "apply":
@@ -104,6 +108,8 @@ def main():
                "-e", "hml_asaas_sandbox=true", "-e", "hml_action=" + args.action]
     if args.hermes_source is not None:
         command.extend(["-e", json.dumps({"hml_hermes_source": str(args.hermes_source.resolve())})])
+    if args.hermes_rollback:
+        command.extend(["-e", "hml_hermes_rollback=true"])
     os.execvpe(args.ansible, command, environment)
 
 

@@ -9,6 +9,12 @@ O workflow de publicação do Urbana Connect envia `hml-<SHA completo>` ao GHCR.
 3. Instale `ssh-deploy.py` no diretório de operação e gere uma chave SSH exclusiva. Instale a chave pública com `restrict,command="/var/lib/openbot/.local/share/urbana-hml/ssh-deploy.py"` no `authorized_keys` de `openbot`. A chave não abre shell ou túnel. Confira a impressão digital do SSH pela própria VPS e salve a linha completa de `known_hosts`. Configure `HML_VPS_SSH_HOST`, `HML_VPS_SSH_KNOWN_HOST` e `HML_VPS_SSH_KEY` nos segredos do repositório da aplicação. A credencial privada habilita apenas as operações definidas no comando restrito.
 4. Execute `check` e depois `apply` para um SHA já integrado em `hml`. O último digest validado fica em `deployed-image`. Para retornar a outra versão compatível com os dados, execute `apply` para o SHA anterior. Atualize o checkout instalado de infraestrutura e o comando restrito quando uma nova versão de IaC aprovada exigir mudança.
 
+Para a homologação principal, instale o comando de `hml/hostinger` com seu
+próprio `inventory-main.yml`, diretório de stack e arquivo de ambiente. Configure
+`HML_API_PORT=18081` para a prontidão no loopback. O comando principal grava a
+referência da API em `deployed-image-main` e segue a seleção de digests do
+[roteiro do Hermes](../README.md#implantação-da-imagem-de-retomada-do-hermes).
+
 ## Webhook estável do Asaas Sandbox
 
 - Use o host dedicado `asaas-hml.urbanadobrasil.com`. Reserve a mudança para seu registro A. O endereço `api-hml` e as rotas existentes ficam sob a operação atual.

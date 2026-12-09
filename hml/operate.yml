@@ -18,6 +18,9 @@
       OPERATOR_PANEL_API_TOKEN: "{{ lookup('ansible.builtin.env', 'OPERATOR_PANEL_API_TOKEN') | default('', true) }}"
       BRIEFING_ARCHITECT_TOKEN: "{{ lookup('ansible.builtin.env', 'BRIEFING_ARCHITECT_TOKEN') | default('', true) }}"
     is_apply: "{{ hml_action == 'apply' }}"
+    manage_hermes_release: "{{ is_apply | bool and (hml_manage_hermes_release | default(not (hml_acceptance | default(false) | bool)) | bool) }}"
+    hermes_release: "{{ lookup('ansible.builtin.file', playbook_dir + '/hermes-release.json') | from_json }}"
+    hermes_target: "{{ hermes_release.reserve if (hml_hermes_rollback | default(false) | bool) else hermes_release.candidate }}"
     model_config_source: "{{ 'acceptance/model_fixture.py' if (hml_acceptance | default(false) | bool) else 'squid.conf' }}"
     config_digests:
       HML_MODEL_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/' + model_config_source, rstrip=false) | hash('sha256') }}"
@@ -32,6 +35,7 @@
          | combine(whatsapp_environment if (asaas_sandbox | bool) else {})
          | combine(panel_environment if (asaas_sandbox | bool) else {})
          | combine({'API_IMAGE': api_image_override} if api_image_override else {})
+         | combine({'HERMES_IMAGE': hermes_target} if (manage_hermes_release | bool) else {})
          | combine({'PAINEL_IMAGE': panel_image_override} if ((asaas_sandbox | bool) and panel_image_override) else {})
          | combine({'OPENROUTER_API_KEY': openrouter_override} if ((asaas_sandbox | bool) and openrouter_override) else {}) }}
     compose:
@@ -123,6 +127,24 @@
           - hml_env.stat.isreg | default(false)
           - hml_env.stat.mode == '0600'
         fail_msg: Prepare o arquivo de ambiente no destino com modo 0600.
+
+    - name: Conferir os digests aprovados do Hermes
+      ansible.builtin.assert:
+        that:
+          - hermes_release.candidate is match('^ghcr[.]io/urbana-do-brasil/urbana-hermes-resume@sha256:[0-9a-f]{64}$')
+          - hermes_release.reserve is match('^ghcr[.]io/urbana-do-brasil/urbana-hermes-resume@sha256:[0-9a-f]{64}$')
+          - hermes_release.candidate != hermes_release.reserve
+        fail_msg: A candidata e a reserva do Hermes precisam de digests distintos no GHCR.
+      when: manage_hermes_release | bool
+
+    - name: Confirmar acesso e baixar as duas imagens antes de alterar a stack
+      ansible.builtin.command:
+        argv: [docker, pull, "{{ item }}"]
+      loop:
+        - "{{ hermes_release.candidate }}"
+        - "{{ hermes_release.reserve }}"
+      changed_when: false
+      when: manage_hermes_release | bool
 
     - name: Instalar a configuração declarada
       when: hml_action == 'apply'
@@ -221,6 +243,7 @@
     - name: Verificar o estado do projeto
       ansible.builtin.command:
         argv: "{{ compose_files + ['ps', '--status', 'running', '--services'] }}"
+      environment: "{{ apply_environment }}"
       register: hml_running
       changed_when: false
 
@@ -231,4 +254,28 @@
             (hml_running.stdout_lines | sort) ==
             ([] if hml_action == 'pause' else
              (['api', 'hermes', 'model-proxy', 'mongodb'] +
-              (['asaas-egress', 'asaas-webhook'] if (asaas_sandbox | bool) else [])) | sort)
+              (['asaas-egress', 'asaas-webhook', 'panel'] if (asaas_sandbox | bool) else [])) | sort)
+
+    - name: Confirmar e registrar a imagem do Hermes após o apply
+      when: manage_hermes_release | bool
+      block:
+        - name: Identificar o Hermes em execução no projeto
+          ansible.builtin.command:
+            argv: "{{ compose_files + ['ps', '--status', 'running', '--quiet', 'hermes'] }}"
+          environment: "{{ apply_environment }}"
+          register: hermes_container
+          changed_when: false
+          failed_when: hermes_container.rc != 0 or hermes_container.stdout_lines | length != 1
+
+        - name: Conferir a referência e a saúde do container
+          ansible.builtin.command:
+            argv: [docker, inspect, --format, "{% raw %}{{.Config.Image}} {{.State.Health.Status}}{% endraw %}", "{{ hermes_container.stdout }}"]
+          register: hermes_observed
+          changed_when: false
+          failed_when: hermes_observed.rc != 0 or hermes_observed.stdout != hermes_target + ' healthy'
+
+        - name: Registrar o digest ativo e a reserva deste ambiente
+          ansible.builtin.copy:
+            content: "{{ (hermes_release | combine({'active': hermes_target})) | to_nice_json }}\n"
+            dest: "{{ hml_dir }}/hermes-deployed-{{ compose_project }}.json"
+            mode: '0600'

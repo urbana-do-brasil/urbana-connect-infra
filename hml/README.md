@@ -24,7 +24,7 @@ ansible-playbook -i /caminho/seguro/inventory.yml hml/operate.yml -e hml_action=
 
 Esta prova usa o simulador local. Não registre callbacks externos para ela. Se o destino já tiver callbacks de sandbox autorizados, suspenda a entrega no provedor antes da pausa, deixe os turnos terminarem e confira os eventos pendentes. Só reative depois da saúde na retomada e verifique a entrega com um evento sintético novo. A operação usa apenas o projeto Compose da homologação. Na atualização de uma instalação que ainda usa a rede `data`, o primeiro `apply` conecta a API e o MongoDB à nova rede `data_isolated`, preservando os volumes. A rede antiga fica separada e pode ser removida depois de confirmar que está vazia.
 
-A prova de infraestrutura usa as rotas públicas de sessão do Hermes para criar a sessão, enviar o turno e ler o histórico. Um provedor simulado em rede privada permite verificar essa persistência sem enviar dados ao modelo externo. A devolução do atendimento humano à Urba usa endpoints internos do PEE-103. Para homologar essa devolução, configure `HERMES_IMAGE` com uma versão que implemente esses endpoints e valide o fluxo separadamente.
+A prova de infraestrutura usa as rotas públicas de sessão do Hermes para criar a sessão, enviar o turno e ler o histórico. Um provedor simulado em rede privada permite verificar essa persistência sem enviar dados ao modelo externo. A devolução do atendimento humano à Urba usa as rotas internas do PEE-103.
 
 ## Prova integrada com dados fictícios
 
@@ -81,6 +81,43 @@ restrito aprovado de cada ambiente e execute `check` para a mesma revisão de
 Asaas baixam a candidata e a reserva pelos digests com a credencial temporária
 do deploy. Registre as linhas de confirmação dos dois ambientes. O `check`
 preenche o cache de imagens do Docker e deixa os serviços em execução.
+
+## Implantação da imagem de retomada do Hermes
+
+O `apply` normal usa a candidata de [hermes-release.json](hermes-release.json)
+nos dois ambientes. Antes de mexer na stack, baixa a candidata e a reserva.
+Uma falha nessa etapa interrompe a operação. O arquivo privado
+`hermes-deployed-<projeto>.json` só é escrito depois que o Compose terminou
+com sucesso e o container do Hermes está saudável com o digest esperado.
+O modo de aceite com provedor fictício (`hml_acceptance: true`) usa a imagem
+do arquivo de ambiente, a menos que o inventário defina
+`hml_manage_hermes_release: true` para testar também os digests aprovados.
+
+1. Use a mesma revisão da infraestrutura para os dois destinos. Confirme os
+   digests e a reversão no [ensaio da Infra #14](https://github.com/urbana-do-brasil/urbana-connect-infra/issues/14#issuecomment-7563556598).
+2. Execute `check` e `apply` no QA do Asaas. Com uma conversa fictícia, assuma o
+   atendimento, registre um fato, devolva à Urba e confirme o silêncio até a
+   próxima pergunta. A resposta seguinte deve usar o fato. Compare o digest
+   no container e no registro do projeto ao reaplicar.
+3. Repita na homologação principal com o inventário próprio e o mesmo digest.
+   A API principal atende no loopback e pode usar o simulador autenticado.
+   Com o provedor fictício, use `QA-RETOMADA: quero atendimento humano` como
+   primeiro turno. Grave `Identificador confirmado: PROVA-ABC123` no
+   atendimento humano e, depois da devolução, envie
+   `QA-RETOMADA: qual foi o identificador combinado?`. O provedor só devolve
+   o identificador se ele tiver chegado no histórico do modelo.
+
+Para voltar à reserva, reaplique a mesma configuração e inventário com
+`hml_hermes_rollback=true` como variável extra do Ansible. No QA do Asaas,
+mantenha também a configuração do Sandbox e a injeção de credenciais
+documentadas acima. Para selecionar a reserva no caminho Asaas, use
+`hml_hermes_rollback=true` no Ansible pelo argumento `--hermes-rollback`
+do operador do Sandbox. Confira o digest ativo e refaça a devolução fictícia.
+
+Revise atualizações da base oficial mensalmente e antecipe correções de
+segurança relevantes. Faça o build e os testes de contrato no PR do Connect,
+publique a candidata e a reserva e repita o ensaio de reversão antes de
+atualizar os digests por PR na infraestrutura.
 
 ## WhatsApp Cloud API (Meta)
 
