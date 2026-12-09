@@ -19,13 +19,15 @@ def fixture_completion(request):
         question = "\n".join(part.get("text", "") for part in question if isinstance(part, dict))
     if not isinstance(question, str):
         return {"role": "assistant", "content": REPLY}, "stop"
-    if HANDOFF_REQUEST in question and any(
-        tool.get("function", {}).get("name") == "request_human_handoff"
-        for tool in request.get("tools", [])
-    ):
+    tools = {tool.get("function", {}).get("name") for tool in request.get("tools", [])}
+    handoff_tool = "request_human_handoff"
+    if HANDOFF_REQUEST in question and tools.intersection({handoff_tool, "tool_call"}):
+        arguments = {"reason": "Atendimento humano solicitado no teste."}
+        if handoff_tool not in tools:
+            arguments = {"calls": [{"name": handoff_tool, "arguments": arguments}]}
+            handoff_tool = "tool_call"
         call = {"id": "call_qa_retomada", "type": "function",
-                "function": {"name": "request_human_handoff",
-                             "arguments": json.dumps({"reason": "Atendimento humano solicitado no teste."})}}
+                "function": {"name": handoff_tool, "arguments": json.dumps(arguments)}}
         return {"role": "assistant", "content": None, "tool_calls": [call]}, "tool_calls"
     if FOLLOW_UP in question:
         for message in reversed(messages[:-1]):

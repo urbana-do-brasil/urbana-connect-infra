@@ -108,11 +108,11 @@ do arquivo de ambiente, a menos que o inventário defina
    o identificador se ele tiver chegado no histórico do modelo.
 
 Para voltar à reserva, reaplique a mesma configuração e inventário com
-`hml_hermes_rollback=true` como variável extra do Ansible. No QA do Asaas,
-mantenha também a configuração do Sandbox e a injeção de credenciais
-documentadas acima. Para selecionar a reserva no caminho Asaas, use
-`hml_hermes_rollback=true` no Ansible pelo argumento `--hermes-rollback`
-do operador do Sandbox. Confira o digest ativo e refaça a devolução fictícia.
+`hml_hermes_rollback=true` como variável extra do Ansible na homologação
+principal. No QA do Asaas, acrescente `--hermes-rollback` ao `apply` do
+operador do Sandbox e use os mesmos digests da API e do painel em
+`--api-image` e `--panel-image`. Mantenha o perfil e as credenciais do
+ambiente. Confira o digest ativo e refaça a devolução fictícia.
 
 Revise atualizações da base oficial mensalmente e antecipe correções de
 segurança relevantes. Faça o build e os testes de contrato no PR do Connect,
