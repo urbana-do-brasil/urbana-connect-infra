@@ -137,12 +137,11 @@
         fail_msg: A candidata e a reserva do Hermes precisam de digests distintos no GHCR.
       when: manage_hermes_release | bool
 
-    - name: Confirmar acesso e baixar as duas imagens antes de alterar a stack
+    - name: Confirmar acesso às imagens necessárias antes de alterar a stack
       ansible.builtin.command:
         argv: [docker, pull, "{{ item }}"]
-      loop:
-        - "{{ hermes_release.candidate }}"
-        - "{{ hermes_release.reserve }}"
+      loop: "{{ [hermes_release.reserve] if (hml_hermes_rollback | default(false) | bool)
+                else [hermes_release.candidate, hermes_release.reserve] }}"
       changed_when: false
       when: manage_hermes_release | bool
 

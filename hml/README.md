@@ -112,7 +112,8 @@ Para voltar à reserva, reaplique a mesma configuração e inventário com
 principal. No QA do Asaas, acrescente `--hermes-rollback` ao `apply` do
 operador do Sandbox e use os mesmos digests da API e do painel em
 `--api-image` e `--panel-image`. Mantenha o perfil e as credenciais do
-ambiente. Confira o digest ativo e refaça a devolução fictícia.
+ambiente. Essa operação baixa a reserva aprovada mesmo se a candidata
+estiver indisponível. Confira o digest ativo e refaça a devolução fictícia.
 
 Revise atualizações da base oficial mensalmente e antecipe correções de
 segurança relevantes. Faça o build e os testes de contrato no PR do Connect,
