@@ -75,6 +75,13 @@ Para o aceite do provedor, aplique com `hml_acceptance: false`, um modelo de tes
 
 A publicação do ingress e o registro do webhook são operações separadas do playbook. O merge em `hml` do Urbana Connect publica a imagem; a implantação sob demanda chama o Ansible na VPS e aplica o resultado. A migração desse acionamento está descrita na [issue #1](https://github.com/urbana-do-brasil/urbana-connect-infra/issues/1).
 
+Para verificar o acesso ao pacote privado do Hermes, instale o comando SSH
+restrito aprovado de cada ambiente e execute `check` para a mesma revisão de
+`hml` após a publicação das duas imagens. A homologação principal e o QA do
+Asaas baixam a candidata e a reserva pelos digests com a credencial temporária
+do deploy. Registre as linhas de confirmação dos dois ambientes. O `check`
+preenche o cache de imagens do Docker e deixa os serviços em execução.
+
 ## WhatsApp Cloud API (Meta)
 
 O mesmo overlay `compose.asaas.yaml` liga o canal oficial do WhatsApp na homologação. O proxy `asaas-egress` passa a permitir `graph.facebook.com` além do Asaas Sandbox. A API envia pela Graph API através de `WHATSAPP_PROXY_URL` e recebe eventos em `POST /api/webhook`.

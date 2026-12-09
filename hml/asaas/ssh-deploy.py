@@ -16,14 +16,16 @@ ROOT = Path.home() / ".local/share/urbana-hml"
 APP_URL = "https://github.com/urbana-do-brasil/urbana-connect.git"
 IMAGE = "ghcr.io/urbana-do-brasil/urbana-connect"
 PANEL_IMAGE = "ghcr.io/urbana-do-brasil/urbana-connect-painel"
+HERMES_IMAGE = "ghcr.io/urbana-do-brasil/urbana-hermes-resume"
+HERMES_WORKFLOW = ".github/workflows/hermes-hml.yml"
 
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
 
 
-def resolve_digest(repository, revision, env):
-    manifest = run("docker", "buildx", "imagetools", "inspect", f"{repository}:hml-{revision}",
+def resolve_digest(repository, tag, env):
+    manifest = run("docker", "buildx", "imagetools", "inspect", f"{repository}:{tag}",
                    "--format", "{{json .Manifest}}", env=env, capture_output=True, text=True)
     digest = json.loads(manifest.stdout)["digest"]
     if not re.fullmatch(r"sha256:[0-9a-f]{64}", digest):
@@ -47,9 +49,16 @@ def deploy(action, revision, registry_user, registry_token):
 
             run("docker", "login", "ghcr.io", "--username", registry_user,
                 "--password-stdin", input=registry_token, env=env, stdout=subprocess.DEVNULL)
-            image = resolve_digest(IMAGE, revision, env)
-            panel_image = resolve_digest(PANEL_IMAGE, revision, env)
+            image = resolve_digest(IMAGE, f"hml-{revision}", env)
+            panel_image = resolve_digest(PANEL_IMAGE, f"hml-{revision}", env)
             if action == "check":
+                workflow = run("git", "ls-tree", "--name-only", revision, "--", HERMES_WORKFLOW,
+                               cwd=ROOT / "application.git", env=env, capture_output=True, text=True)
+                if workflow.stdout.strip() == HERMES_WORKFLOW:
+                    for tag in (f"hml-{revision}", f"reserve-for-{revision}"):
+                        hermes_image = resolve_digest(HERMES_IMAGE, tag, env)
+                        run("docker", "pull", hermes_image, env=env)
+                        print(f"QA do Asaas: download do Hermes verificado para {hermes_image}.")
                 run(str(ROOT / "ansible-playbook"), "-i", str(ROOT / "inventory.yml"),
                     str(ROOT / "infra/hml/operate.yml"), "--syntax-check",
                     "-e", "hml_action=apply", env=env)
