@@ -44,7 +44,11 @@ def load_secrets(executable, token_file, project_name, *, openrouter=False):
     secrets = read_bitwarden(executable, ["secret", "list", project], environment)
     formats = SECRET_FORMATS | ({"OPENROUTER_API_KEY": r"sk-or-[A-Za-z0-9_-]+"} if openrouter else {})
     values = select_secrets(secrets, project, formats)
-    values |= select_optional_secrets(secrets, project, HANDOFF_MAIL_SECRET_FORMATS)
+    try:
+        values |= select_optional_secrets(secrets, project, HANDOFF_MAIL_SECRET_FORMATS)
+    except RuntimeError as error:
+        # O apply com o aviso ligado exige a credencial. Com o aviso desligado, o QA pode seguir.
+        print(f"Aviso de atendimento: {error}", flush=True)
     whatsapp = select_optional_secrets(secrets, project, WHATSAPP_SECRET_FORMATS)
     if whatsapp:
         values |= whatsapp

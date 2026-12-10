@@ -30,16 +30,12 @@ services:
       OPERATOR_PANEL_NOTIFICATIONS_ENABLED: ${HML_HANDOFF_EMAIL_ENABLED:-false}
       OPERATOR_PANEL_NOTIFICATIONS_SENDER: ${HML_HANDOFF_MAIL_FROM:-}
       OPERATOR_PANEL_NOTIFICATIONS_RECIPIENT: ${HML_HANDOFF_MAIL_TO:-}
-      MAIL_HOST: smtp.gmail.com
-      MAIL_PORT: '587'
-      MAIL_USERNAME: ${HML_HANDOFF_MAIL_LOGIN:-}
-      MAIL_PASSWORD: ${URBANA_HML_SMTP_APP_PASSWORD:-}
-      SPRING_APPLICATION_JSON: >-
-        {"spring":{"mail":{"properties":{
-        "mail.smtp.proxy.host":"asaas-egress","mail.smtp.proxy.port":"3128",
-        "mail.smtp.auth.mechanisms":"LOGIN","mail.smtp.starttls.required":"true",
-        "mail.smtp.ssl.checkserveridentity":"true","mail.smtp.connectiontimeout":"5000",
-        "mail.smtp.timeout":"5000","mail.smtp.writetimeout":"5000"}}}}
+      OPERATOR_PANEL_NOTIFICATIONS_SMTP_HOST: smtp.gmail.com
+      OPERATOR_PANEL_NOTIFICATIONS_SMTP_PORT: '587'
+      OPERATOR_PANEL_NOTIFICATIONS_SMTP_PROXYHOST: asaas-egress
+      OPERATOR_PANEL_NOTIFICATIONS_SMTP_PROXYPORT: '3128'
+      OPERATOR_PANEL_NOTIFICATIONS_SMTP_USERNAME: ${HML_HANDOFF_MAIL_LOGIN:-}
+      OPERATOR_PANEL_NOTIFICATIONS_SMTP_PASSWORD: ${URBANA_HML_SMTP_APP_PASSWORD:-}
       OPERATOR_PANEL_API_TOKEN: ${OPERATOR_PANEL_API_TOKEN:?defina OPERATOR_PANEL_API_TOKEN}
       BRIEFING_ARCHITECT_MODE: local-simulated
       BRIEFING_DEFAULT_ARCHITECT_ID: arquiteta-hml
