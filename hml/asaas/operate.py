@@ -12,6 +12,7 @@ SECRET_FORMATS = {
     "OPERATOR_PANEL_API_TOKEN": r"[a-f0-9]{64}",
     "BRIEFING_ARCHITECT_TOKEN": r"[a-f0-9]{64}",
 }
+HANDOFF_MAIL_SECRET_FORMATS = {"URBANA_HML_SMTP_APP_PASSWORD": r"[A-Za-z]{16}"}
 WHATSAPP_SECRET_FORMATS = {
     "WHATSAPP_ACCESS_TOKEN": r"EAA[A-Za-z0-9]{20,}",
     "WHATSAPP_PHONE_NUMBER_ID": r"[0-9]{8,20}",
@@ -43,6 +44,11 @@ def load_secrets(executable, token_file, project_name, *, openrouter=False):
     secrets = read_bitwarden(executable, ["secret", "list", project], environment)
     formats = SECRET_FORMATS | ({"OPENROUTER_API_KEY": r"sk-or-[A-Za-z0-9_-]+"} if openrouter else {})
     values = select_secrets(secrets, project, formats)
+    try:
+        values |= select_optional_secrets(secrets, project, HANDOFF_MAIL_SECRET_FORMATS)
+    except RuntimeError as error:
+        # O apply com o aviso ligado exige a credencial. Com o aviso desligado, o QA pode seguir.
+        print(f"Aviso de atendimento: {error}", flush=True)
     whatsapp = select_optional_secrets(secrets, project, WHATSAPP_SECRET_FORMATS)
     if whatsapp:
         values |= whatsapp
@@ -91,7 +97,7 @@ def main():
     if args.hermes_rollback and args.action != "apply":
         parser.error("--hermes-rollback requer apply")
     environment = {key: value for key, value in os.environ.items()
-                   if key not in SECRET_FORMATS and key != "BWS_ACCESS_TOKEN"}
+                   if key not in (SECRET_FORMATS | HANDOFF_MAIL_SECRET_FORMATS) and key != "BWS_ACCESS_TOKEN"}
     if args.action == "apply":
         if args.token_file is None:
             parser.error("apply requer --token-file")

@@ -9,6 +9,8 @@
     asaas_environment:
       ASAAS_API_KEY: "{{ lookup('ansible.builtin.env', 'ASAAS_API_KEY') }}"
       ASAAS_WEBHOOK_TOKEN: "{{ lookup('ansible.builtin.env', 'ASAAS_WEBHOOK_TOKEN') }}"
+    handoff_mail_environment:
+      URBANA_HML_SMTP_APP_PASSWORD: "{{ lookup('ansible.builtin.env', 'URBANA_HML_SMTP_APP_PASSWORD') }}"
     whatsapp_environment:
       WHATSAPP_ACCESS_TOKEN: "{{ lookup('ansible.builtin.env', 'WHATSAPP_ACCESS_TOKEN') | default('', true) }}"
       WHATSAPP_PHONE_NUMBER_ID: "{{ lookup('ansible.builtin.env', 'WHATSAPP_PHONE_NUMBER_ID') | default('', true) }}"
@@ -32,6 +34,7 @@
     apply_environment: >-
       {{ config_digests
          | combine(asaas_environment if (asaas_sandbox | bool) else {})
+         | combine(handoff_mail_environment if (asaas_sandbox | bool) else {})
          | combine(whatsapp_environment if (asaas_sandbox | bool) else {})
          | combine(panel_environment if (asaas_sandbox | bool) else {})
          | combine({'API_IMAGE': api_image_override} if api_image_override else {})
@@ -210,6 +213,29 @@
       no_log: "{{ asaas_sandbox | bool }}"
       changed_when: false
       when: is_apply | bool
+
+    - name: Validar parâmetros do aviso interno antes de iniciar a API
+      when: (asaas_sandbox | bool) and (is_apply | bool)
+      block:
+        - name: Ler os parâmetros efetivos de envio do QA
+          ansible.builtin.command:
+            argv: "{{ compose_files + ['config', '--format', 'json', 'api'] }}"
+          environment: "{{ apply_environment }}"
+          register: hml_api_config
+          changed_when: false
+          no_log: true
+        - name: Exigir conta, remetente, destino e senha quando o aviso estiver ligado
+          vars:
+            mail_config: "{{ (hml_api_config.stdout | from_json).services.api.environment }}"
+          ansible.builtin.assert:
+            that:
+              - mail_config.OPERATOR_PANEL_NOTIFICATIONS_SMTP_USERNAME | length > 0
+              - mail_config.OPERATOR_PANEL_NOTIFICATIONS_SENDER | length > 0
+              - mail_config.OPERATOR_PANEL_NOTIFICATIONS_RECIPIENT | length > 0
+              - mail_config.OPERATOR_PANEL_NOTIFICATIONS_SMTP_PASSWORD is match('^[A-Za-z]{16}$')
+            fail_msg: Configure as quatro entradas de envio interno antes de ligar o aviso.
+          no_log: true
+          when: mail_config.OPERATOR_PANEL_NOTIFICATIONS_ENABLED | bool
 
     - name: Listar containers em execução antes da operação
       ansible.builtin.command:
