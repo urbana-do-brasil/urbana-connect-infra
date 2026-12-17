@@ -9,6 +9,7 @@
     asaas_environment:
       ASAAS_API_KEY: "{{ lookup('ansible.builtin.env', 'ASAAS_API_KEY') }}"
       ASAAS_WEBHOOK_TOKEN: "{{ lookup('ansible.builtin.env', 'ASAAS_WEBHOOK_TOKEN') }}"
+      URBANA_FINANCE_TOKEN: "{{ lookup('ansible.builtin.env', 'URBANA_FINANCE_TOKEN') }}"
     handoff_mail_environment:
       URBANA_HML_SMTP_APP_PASSWORD: "{{ lookup('ansible.builtin.env', 'URBANA_HML_SMTP_APP_PASSWORD') }}"
     whatsapp_environment:
