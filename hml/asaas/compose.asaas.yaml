@@ -15,6 +15,7 @@ services:
       ASAAS_PROXY_URL: http://asaas-egress:3128
       ASAAS_API_KEY:
       ASAAS_WEBHOOK_TOKEN:
+      URBANA_FINANCE_TOKEN: ${URBANA_FINANCE_TOKEN:-}
       WHATSAPP_PROXY_URL: http://asaas-egress:3128
       WHATSAPP_ACCESS_TOKEN:
       WHATSAPP_PHONE_NUMBER_ID:

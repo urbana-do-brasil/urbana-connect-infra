@@ -163,3 +163,7 @@ uma imagem da API com suporte ao remetente separado. O proxy permite apenas
 um túnel para `smtp.gmail.com:587` para esse envio. O aviso vem desativado e
 pode ser desativado novamente no QA ajustando a opção para `false` e
 reaplicando a stack.
+
+### Revisão de duplicidades fiscais
+
+No projeto de homologação do Bitwarden, crie `URBANA_FINANCE_TOKEN` com 32 bytes aleatórios em hexadecimal minúsculo, exclusivos do financeiro. Atualize a cópia da infraestrutura usada pela VPS antes do próximo apply. Só a API da stack Asaas recebe a variável. Se ausente, a API recusa a revisão manual e os demais fluxos continuam disponíveis. Para revogar, retire o segredo do projeto e reaplique. Não inclua a credencial no painel, na URL ou nos registros dos testes.
