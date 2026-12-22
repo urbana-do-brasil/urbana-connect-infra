@@ -25,6 +25,7 @@
     hermes_release: "{{ lookup('ansible.builtin.file', playbook_dir + '/hermes-release.json') | from_json }}"
     hermes_target: "{{ hermes_release.reserve if (hml_hermes_rollback | default(false) | bool) else hermes_release.candidate }}"
     model_config_source: "{{ 'acceptance/model_fixture.py' if (hml_acceptance | default(false) | bool) else 'squid.conf' }}"
+    hermes_profile_digest: ''
     config_digests:
       HML_MODEL_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/' + model_config_source, rstrip=false) | hash('sha256') }}"
       HML_ASAAS_SQUID_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/asaas/squid-asaas.conf', rstrip=false) | hash('sha256') }}"
@@ -34,6 +35,7 @@
     openrouter_override: "{{ lookup('ansible.builtin.env', 'OPENROUTER_API_KEY') }}"
     apply_environment: >-
       {{ config_digests
+         | combine({'HML_HERMES_PROFILE_SHA256': hermes_profile_digest} if hermes_profile_digest else {})
          | combine(asaas_environment if (asaas_sandbox | bool) else {})
          | combine(handoff_mail_environment if (asaas_sandbox | bool) else {})
          | combine(whatsapp_environment if (asaas_sandbox | bool) else {})
@@ -175,6 +177,11 @@
                  if (hml_acceptance | default(false) | bool) else hermes_config }}
             dest: "{{ hml_dir }}/profile/config.yaml"
             mode: '0644'
+        - name: Remover cópias antigas do plugin Hermes antes de atualizar
+          ansible.builtin.file:
+            path: "{{ hml_dir }}/profile/urbana-domain"
+            state: absent
+
         - name: Copiar configuração e perfil
           ansible.builtin.copy:
             src: "{{ item.src }}"
@@ -185,6 +192,32 @@
             - {src: squid.conf, dest: squid.conf}
             - {src: "{{ hml_hermes_source }}/profile/SOUL.md", dest: profile/SOUL.md}
             - {src: "{{ hml_hermes_source }}/plugins/urbana-domain", dest: profile/}
+
+        - name: Calcular digest do perfil e plugin Hermes instalado
+          ansible.builtin.command:
+            argv:
+              - python3
+              - -c
+              - >-
+                import hashlib, pathlib, sys;
+                root = pathlib.Path(sys.argv[1]);
+                digest = hashlib.sha256();
+                files = sorted(p for p in root.rglob('*') if p.is_file() and '__pycache__' not in p.parts and p.suffix != '.pyc');
+                assert files, 'profile directory is empty';
+                [digest.update(p.relative_to(root).as_posix().encode() + b'\0' + p.read_bytes() + b'\0') for p in files];
+                print(digest.hexdigest())
+              - "{{ hml_dir }}/profile"
+          register: hml_hermes_profile_sha
+          changed_when: false
+
+        - name: Exigir digest válido do perfil Hermes
+          ansible.builtin.assert:
+            that: hml_hermes_profile_sha.stdout | trim is match('^[0-9a-f]{64}$')
+            fail_msg: Não foi possível calcular o digest do perfil e do plugin Hermes.
+
+        - name: Registrar digest do perfil Hermes para recriar o serviço quando mudar
+          ansible.builtin.set_fact:
+            hermes_profile_digest: "{{ hml_hermes_profile_sha.stdout | trim }}"
 
         - name: Instalar o provedor de inferência simulado para o aceite
           ansible.builtin.copy:

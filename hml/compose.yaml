@@ -98,6 +98,8 @@ services:
     mem_limit: 64m
     user: '0:0'
     network_mode: none
+    labels:
+      br.com.urbana.hml.hermes-profile: ${HML_HERMES_PROFILE_SHA256:-}
     volumes:
       - hermes:/opt/data
       - ./profile:/profile:ro
@@ -124,6 +126,8 @@ services:
       model-proxy:
         condition: service_started
     networks: [agent, model_proxy]
+    labels:
+      br.com.urbana.hml.hermes-profile: ${HML_HERMES_PROFILE_SHA256:-}
     volumes:
       - hermes:/opt/data
     environment:
