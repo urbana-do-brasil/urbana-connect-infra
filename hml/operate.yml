@@ -177,6 +177,11 @@
                  if (hml_acceptance | default(false) | bool) else hermes_config }}
             dest: "{{ hml_dir }}/profile/config.yaml"
             mode: '0644'
+        - name: Remover cópias antigas do plugin Hermes antes de atualizar
+          ansible.builtin.file:
+            path: "{{ hml_dir }}/profile/urbana-domain"
+            state: absent
+
         - name: Copiar configuração e perfil
           ansible.builtin.copy:
             src: "{{ item.src }}"
