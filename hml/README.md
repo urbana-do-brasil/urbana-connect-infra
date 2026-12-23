@@ -2,6 +2,8 @@
 
 O projeto Compose `urbana-connect-hml` sobe API, MongoDB, Hermes e um proxy de saída para o modelo. Só a API é publicada, no loopback do destino. MongoDB não compartilha rede com Hermes. Os volumes do projeto guardam o banco, os anexos privados e o diretório de estado do Hermes.
 
+A configuração e o ensaio local da [prévia privada do site por HTTPS](site-preview/README.md) ficam em projeto Compose separado, sem alterar DNS ou serviços reais nesta entrega.
+
 ## Pré-requisitos
 
 - Um destino Linux com Python 3, Docker Engine 28 ou superior e Compose com suporte a `up --wait` e `start --wait`. O controlador precisa de Ansible. Em uma máquina separada, use SSH e verifique a chave do host. Na VPS compartilhada autorizada, execute localmente e confira a folga de CPU, memória e disco antes de aplicar. O Compose limita CPU e memória por serviço e publica a API somente no loopback. A rede de dados usa uma bridge isolada, sem endereço para processos da VPS.
