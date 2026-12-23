@@ -27,7 +27,9 @@ services:
       BRIEFING_COOKIE_SECURE: ${BRIEFING_COOKIE_SECURE:-false}
       BRIEFING_POC_FIXTURES_ENABLED: 'false'
       OPERATOR_PANEL_ENABLED: 'true'
-      OPERATOR_PANEL_BASE_URL: ${HML_ORIGIN:?defina HML_ORIGIN}
+      OPERATOR_PANEL_BASE_URL: https://${PANEL_HOST:-painel.urbanadobrasil.com}
+      OPERATOR_IDENTITY_ENABLED: ${OPERATOR_IDENTITY_ENABLED:-true}
+      OPERATOR_IDENTITY_ORIGIN: https://${PANEL_HOST:-painel.urbanadobrasil.com}
       OPERATOR_PANEL_NOTIFICATIONS_ENABLED: ${HML_HANDOFF_EMAIL_ENABLED:-false}
       OPERATOR_PANEL_NOTIFICATIONS_SENDER: ${HML_HANDOFF_MAIL_FROM:-}
       OPERATOR_PANEL_NOTIFICATIONS_RECIPIENT: ${HML_HANDOFF_MAIL_TO:-}
@@ -60,7 +62,31 @@ services:
     mem_limit: 128m
     environment:
       HERMES_POC_API_TOKEN: ${PANEL_POC_TOKEN:-painel-hml-dummy-token-0000000000000000}
+    networks: [asaas_delivery]
+
+  panel-gateway:
+    image: ${PANEL_GATEWAY_IMAGE:-docker.io/library/caddy:2.11.4-alpine@sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b}
+    restart: unless-stopped
+    cpus: 0.10
+    mem_limit: 64m
+    depends_on:
+      api:
+        condition: service_healthy
+      panel:
+        condition: service_started
     networks: [asaas_delivery, asaas_webhook_edge]
+    labels:
+      br.com.urbana.hml.panel-gateway-config: ${HML_PANEL_GATEWAY_CONFIG_SHA256:-}
+      br.com.urbana.environment: homologation
+    environment:
+      PANEL_HOST: ${PANEL_HOST:-painel.urbanadobrasil.com}
+    volumes:
+      - ./Caddyfile.panel-gateway:/etc/caddy/Caddyfile:ro
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:8082/__gateway/health]
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
   asaas-egress:
     image: ${PROXY_IMAGE:?defina PROXY_IMAGE}

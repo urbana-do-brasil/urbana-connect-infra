@@ -15,6 +15,23 @@ próprio `inventory-main.yml`, diretório de stack e arquivo de ambiente. Config
 referência da API em `deployed-image-main` e segue a seleção de digests do
 [roteiro do Hermes](../README.md#implantação-da-imagem-de-retomada-do-hermes).
 
+## Host do painel em homologação
+
+O bloco do host HTTPS do painel está em
+[`hml/panel-hml/Caddyfile.panel`](../panel-hml/Caddyfile.panel) e depende da
+variável `PANEL_HOST` no ambiente do Caddy compartilhado, igual ao valor do
+arquivo privado da stack. Inclua-o somente na janela autorizada da I06, depois
+de confirmar DNS e certificado de `painel.urbanadobrasil.com`, preservando o
+bloco existente de `app-hml` e `asaas-hml`. O bloco encaminha apenas ao
+gateway interno `panel-gateway:8080` na rede
+`urbana-connect-hml-asaas_asaas_webhook_edge`; detalhes, contrato de rotas e
+ensaio local estão em [hml/panel-hml/README.md](../panel-hml/README.md).
+
+O receptor existente continua servindo `/painel/revisao`, links profundos,
+`/assets/*`, `/api/briefing/architect/*`, webhooks e páginas da cliente em
+`app-hml.urbanadobrasil.com`. `/painel` do operador e `/api/operator/*` não
+são mais encaminhados por esse host público.
+
 ## Webhook estável do Asaas Sandbox
 
 - Use o host dedicado `asaas-hml.urbanadobrasil.com`. Reserve a mudança para seu registro A. O endereço `api-hml` e as rotas existentes ficam sob a operação atual.

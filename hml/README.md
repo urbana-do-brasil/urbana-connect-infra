@@ -4,6 +4,8 @@ O projeto Compose `urbana-connect-hml` sobe API, MongoDB, Hermes e um proxy de s
 
 A configuração e o ensaio local da [prévia privada do site por HTTPS](site-preview/README.md) ficam em projeto Compose separado, sem alterar DNS ou serviços reais nesta entrega.
 
+O host HTTPS do painel em homologação, o gateway interno que encaminha somente as operações permitidas do operador e o ensaio local da [I03](panel-hml/README.md) ficam em `hml/panel-hml/` e no overlay Asaas. O receptor existente mantém `/painel/revisao`, links profundos, recursos, credencial da arquiteta e webhooks, mas fecha `/painel` do operador e `/api/operator/*` no host público.
+
 ## Pré-requisitos
 
 - Um destino Linux com Python 3, Docker Engine 28 ou superior e Compose com suporte a `up --wait` e `start --wait`. O controlador precisa de Ansible. Em uma máquina separada, use SSH e verifique a chave do host. Na VPS compartilhada autorizada, execute localmente e confira a folga de CPU, memória e disco antes de aplicar. O Compose limita CPU e memória por serviço e publica a API somente no loopback. A rede de dados usa uma bridge isolada, sem endereço para processos da VPS.

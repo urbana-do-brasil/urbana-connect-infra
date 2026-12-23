@@ -1,0 +1,138 @@
+# Gateway interno do painel de homologacao.
+#
+# Fica somente nas redes internas de entrega e de borda do projeto de
+# homologacao. A borda HTTPS do Caddy compartilhado alcanca apenas este servico
+# em panel-gateway:8080. O gateway valida o Host do painel, encaminha somente as
+# rotas permitidas e nunca possui destino alternativo ou fallback.
+# Os upstreams sao fixos: painel estatico em panel:8080 e Connect interno em
+# urbana-connect:8081 (alias da API na rede asaas_delivery).
+
+{
+	admin off
+	auto_https off
+}
+
+(operator_api_proxy) {
+	reverse_proxy urbana-connect:8081 {
+		header_up Host urbana-connect
+		header_up -Proxy-Authorization
+		header_up X-Forwarded-Proto "https"
+		header_up X-Forwarded-Host {$PANEL_HOST}
+		transport http {
+			dial_timeout 2s
+			response_header_timeout 15s
+		}
+		header_down -Server
+	}
+}
+
+# Sonda local do container; nao escuta em rede externa.
+http://127.0.0.1:8082 {
+	respond /__gateway/health "ok" 200
+	respond 404
+}
+
+:8080 {
+	header {
+		Cache-Control "private, no-store"
+		X-Urbana-Environment "homologation"
+		X-Robots-Tag "noindex, nofollow, noarchive"
+		Referrer-Policy "no-referrer"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		-Server
+	}
+
+	@wrong_host {
+		not host {$PANEL_HOST}
+	}
+	handle @wrong_host {
+		header Content-Type "application/json; charset=utf-8"
+		respond `{"error":"not_found","environment":"homologation"}` 404
+	}
+
+	@panel_static {
+		method GET HEAD
+		path /painel /painel/ /painel/* /assets/*
+	}
+	handle @panel_static {
+		reverse_proxy panel:8080 {
+			header_up Host panel
+			header_up -Cookie
+			header_up -Authorization
+			header_up -Proxy-Authorization
+			header_up -Origin
+			header_up -Referer
+			header_down -Server
+		}
+	}
+
+	@architect_api {
+		method GET POST
+		path /api/briefing/architect/*
+	}
+	handle @architect_api {
+		reverse_proxy panel:8080 {
+			header_up -Cookie
+			header_up -Proxy-Authorization
+			header_up -Origin
+			header_up -Referer
+			header_up -X-Forwarded-For
+			header_up -X-Real-IP
+			header_down -Server
+		}
+	}
+
+	@operator_get {
+		method GET HEAD
+		path_regexp ^/api/operator/(session|accounts|accounts/[A-Za-z0-9._:-]{1,160}|conversations|conversations/[A-Za-z0-9._:-]{1,160})$
+	}
+	handle @operator_get {
+		import operator_api_proxy
+	}
+
+	@operator_post {
+		method POST
+		path_regexp ^/api/operator/(session|session/activity|session/first-access|session/password|accounts|accounts/[A-Za-z0-9._:-]{1,160}/(access-reset|deactivate|reactivate)|conversations/[A-Za-z0-9._:-]{1,160}/(assume|messages|ownership/urba))$
+	}
+	handle @operator_post {
+		import operator_api_proxy
+	}
+
+	@operator_delete {
+		method DELETE
+		path /api/operator/session
+	}
+	handle @operator_delete {
+		import operator_api_proxy
+	}
+
+	handle {
+		header Content-Type "application/json; charset=utf-8"
+		respond `{"error":"not_found","environment":"homologation"}` 404
+	}
+
+	handle_errors {
+		@unavailable expression {http.error.status_code} >= 500
+		handle @unavailable {
+			header Content-Type "application/json; charset=utf-8"
+			header Cache-Control "private, no-store"
+			header X-Urbana-Environment "homologation"
+			header X-Robots-Tag "noindex, nofollow, noarchive"
+			header Referrer-Policy "no-referrer"
+			header X-Content-Type-Options "nosniff"
+			header X-Frame-Options "DENY"
+			respond `{"error":"upstream_unavailable","environment":"homologation"}` 502
+		}
+		handle {
+			header Content-Type "application/json; charset=utf-8"
+			header Cache-Control "private, no-store"
+			header X-Urbana-Environment "homologation"
+			header X-Robots-Tag "noindex, nofollow, noarchive"
+			header Referrer-Policy "no-referrer"
+			header X-Content-Type-Options "nosniff"
+			header X-Frame-Options "DENY"
+			respond `{"error":"gateway_error","environment":"homologation"}` {http.error.status_code}
+		}
+	}
+}
