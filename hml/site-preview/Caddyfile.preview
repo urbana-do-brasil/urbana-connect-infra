@@ -1,0 +1,42 @@
+# Blocos de prévia privada do site para o Caddy compartilhado.
+#
+# Inclua este arquivo no Caddy persistente somente depois de confirmar os dois
+# endereços no inventário de DNS e certificados. Os hosts, usuários e hashes de
+# senha vêm do ambiente do processo do Caddy; não grave segredos neste arquivo.
+# O Caddy compartilhado precisa alcançar o serviço site-preview:3000 pela rede
+# interna do projeto de prévia.
+
+(preview_site_routes) {
+	route {
+		header {
+			Cache-Control "private, no-store"
+			Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+			Referrer-Policy "no-referrer"
+			X-Content-Type-Options "nosniff"
+			X-Frame-Options "DENY"
+			X-Robots-Tag "noindex, nofollow, noarchive"
+		}
+		@robots path /robots.txt
+		respond @robots "User-agent: *\nDisallow: /\n" 200
+		basic_auth {
+			{args[0]} {args[1]}
+		}
+		reverse_proxy {$SITE_PREVIEW_UPSTREAM:site-preview:3000} {
+			header_down Cache-Control "private, no-store"
+			header_down Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+			header_down Referrer-Policy "no-referrer"
+			header_down X-Content-Type-Options "nosniff"
+			header_down X-Frame-Options "DENY"
+			header_down X-Robots-Tag "noindex, nofollow, noarchive"
+			header_down -Server
+		}
+	}
+}
+
+{$PREVIEW_A_HOST} {
+	import preview_site_routes {$PREVIEW_A_USER} {$PREVIEW_A_AUTH_HASH}
+}
+
+{$PREVIEW_B_HOST} {
+	import preview_site_routes {$PREVIEW_B_USER} {$PREVIEW_B_AUTH_HASH}
+}
