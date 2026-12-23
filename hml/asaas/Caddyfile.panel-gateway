@@ -93,7 +93,7 @@ http://127.0.0.1:8082 {
 
 	@operator_post {
 		method POST
-		path_regexp ^/api/operator/(session|session/activity|session/first-access|session/password|accounts|accounts/[A-Za-z0-9._:-]{1,160}/(access-reset|deactivate|reactivate)|conversations/[A-Za-z0-9._:-]{1,160}/(assume|messages|ownership/urba))$
+		path_regexp ^/api/operator/(session|session/activity|session/first-access|session/password|accounts|accounts/[A-Za-z0-9._:-]{1,160}/(access-reset|deactivate|reactivate)|conversations/[A-Za-z0-9._:-]{1,160}/(assume|messages|messages/reconcile|ownership/urba|release))$
 	}
 	handle @operator_post {
 		import operator_api_proxy

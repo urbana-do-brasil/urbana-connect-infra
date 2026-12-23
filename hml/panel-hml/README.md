@@ -87,7 +87,9 @@ proxy compartilhado ou serviços reais. O ensaio local usa Docker, hosts
 | `GET` | `/api/operator/conversations/{contactId}` | histórico e contexto |
 | `POST` | `/api/operator/conversations/{contactId}/assume` | assumir conversa |
 | `POST` | `/api/operator/conversations/{contactId}/messages` | responder |
+| `POST` | `/api/operator/conversations/{contactId}/messages/reconcile` | conciliação explícita de envio incerto (C05) |
 | `POST` | `/api/operator/conversations/{contactId}/ownership/urba` | devolver à Urba |
+| `POST` | `/api/operator/conversations/{contactId}/release` | liberação individual de conversa pela CEO (C07) |
 
 `{id}` e `{contactId}` aceitam um único segmento
 `[A-Za-z0-9._:-]{1,160}` (inclusive `%3A` codificado na URL, como
@@ -170,9 +172,10 @@ Execução de 23/12/2026 no worktree da I03, sem dados pessoais ou segredos:
 - Docker Engine `29.9.2`, Docker Compose `v5.6.1`.
 - Caddy local validado: `v2.11.4`
   (`caddy@sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b`).
-- `rehearse.py`: **115 verificações PASS**, código de saída `0`, cobrindo
-  validação de Caddy/Compose, HTTPS, allowlist, bloqueios, cache/ambiente,
-  falha explícita, host estranho, sonda local e isolamento de redes.
+- `rehearse.py`: **128 verificações PASS**, código de saída `0`, cobrindo
+  validação de Caddy/Compose, HTTPS, allowlist (incluindo
+  `messages/reconcile` e `release`), bloqueios, cache/ambiente, falha
+  explícita, host estranho, sonda local e isolamento de redes.
 - Regressões executadas sem dados reais: `hml/site-recovery/rehearse.py`
   (rotas legadas do receptor preservadas, código `0`) e
   `hml/site-preview/rehearse.py` com as imagens locais do S01/I02 (código
