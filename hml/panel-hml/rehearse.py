@@ -392,7 +392,7 @@ def write_fixtures(workspace, session_token, architect_token):
 	}}
 	@api_operator_post {{
 		method POST
-		path_regexp ^/api/operator/(session/activity|session/password|accounts|accounts/[A-Za-z0-9._:-]{{1,160}}/(access-reset|deactivate|reactivate)|conversations/[A-Za-z0-9._:-]{{1,160}}/(assume|messages|ownership/urba))$
+		path_regexp ^/api/operator/(session/activity|session/password|accounts|accounts/[A-Za-z0-9._:-]{{1,160}}/(access-reset|deactivate|reactivate)|conversations/[A-Za-z0-9._:-]{{1,160}}/(assume|messages|messages/reconcile|ownership/urba|release))$
 		header Origin "https://{PANEL_HOST_TEST}"
 		header Cookie "__Host-urbana-operator={session_token}"
 	}}
@@ -926,6 +926,8 @@ class Rehearsal:
             ("POST", "/api/operator/session"),
             ("GET", "/api/operator/accounts"),
             ("GET", "/api/operator/conversations"),
+            ("POST", "/api/operator/conversations/poc:ana/release"),
+            ("POST", "/api/operator/conversations/poc:ana/messages/reconcile"),
             ("GET", "/api/v1/health"),
             ("GET", "/fora-da-lista"),
         ):
@@ -1066,7 +1068,9 @@ class Rehearsal:
             ("GET", "/api/operator/conversations/poc%3Aana", None, True),
             ("POST", "/api/operator/conversations/poc%3Aana/assume", None, True),
             ("POST", "/api/operator/conversations/poc%3Aana/messages", "idem-sintetico-1", True),
+            ("POST", "/api/operator/conversations/poc%3Aana/messages/reconcile", "idem-sintetico-3", True),
             ("POST", "/api/operator/conversations/poc%3Aana/ownership/urba", "idem-sintetico-2", True),
+            ("POST", "/api/operator/conversations/poc%3Aana/release", None, True),
         ]
         for method, path, idempotency, with_cookie in allowed_routes:
             request_headers = {"Origin": panel_origin, "Authorization": "Bearer sintetico"}
@@ -1109,6 +1113,15 @@ class Rehearsal:
             ("DELETE", "/api/operator/conversations/poc:ana"),
             ("GET", "/api/operator/conversations/poc:ana/messages"),
             ("POST", "/api/operator/conversations/poc:ana/messages/extra"),
+            ("GET", "/api/operator/conversations/poc:ana/messages/reconcile"),
+            ("POST", "/api/operator/conversations/poc:ana/messages/reconcile/extra"),
+            ("POST", "/api/operator/conversations/poc:ana/messages/reconcile/"),
+            ("GET", "/api/operator/conversations/poc:ana/release"),
+            ("DELETE", "/api/operator/conversations/poc:ana/release"),
+            ("POST", "/api/operator/conversations/poc:ana/release/extra"),
+            ("POST", "/api/operator/conversations/poc:ana/release/"),
+            ("POST", "/api/operator/conversations/a/b/release"),
+            ("POST", "/api/operator/conversations/a/b/messages/reconcile"),
             ("GET", "/api/operator/conversations/a/b"),
             ("GET", "/api/v1/health"),
             ("GET", "/api/webhook"),
