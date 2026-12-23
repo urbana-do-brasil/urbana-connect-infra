@@ -30,6 +30,7 @@
       HML_MODEL_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/' + model_config_source, rstrip=false) | hash('sha256') }}"
       HML_ASAAS_SQUID_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/asaas/squid-asaas.conf', rstrip=false) | hash('sha256') }}"
       HML_ASAAS_WEBHOOK_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/asaas/Caddyfile.asaas', rstrip=false) | hash('sha256') }}"
+      HML_PANEL_GATEWAY_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/asaas/Caddyfile.panel-gateway', rstrip=false) | hash('sha256') }}"
     api_image_override: "{{ lookup('ansible.builtin.env', 'API_IMAGE') }}"
     panel_image_override: "{{ lookup('ansible.builtin.env', 'PAINEL_IMAGE') }}"
     openrouter_override: "{{ lookup('ansible.builtin.env', 'OPENROUTER_API_KEY') }}"
@@ -238,6 +239,7 @@
             - compose.asaas.yaml
             - squid-asaas.conf
             - Caddyfile.asaas
+            - Caddyfile.panel-gateway
           when: asaas_sandbox | bool
 
     - name: Validar Compose sem imprimir configuração ou segredos
@@ -313,7 +315,7 @@
             (hml_running.stdout_lines | sort) ==
             ([] if hml_action == 'pause' else
              (['api', 'hermes', 'model-proxy', 'mongodb'] +
-              (['asaas-egress', 'asaas-webhook', 'panel'] if (asaas_sandbox | bool) else [])) | sort)
+              (['asaas-egress', 'asaas-webhook', 'panel', 'panel-gateway'] if (asaas_sandbox | bool) else [])) | sort)
 
     - name: Confirmar e registrar a imagem do Hermes após o apply
       when: manage_hermes_release | bool

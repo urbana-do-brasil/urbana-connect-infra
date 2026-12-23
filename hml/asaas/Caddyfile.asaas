@@ -58,12 +58,17 @@
 		reverse_proxy api:8081
 	}
 
-	# Architect and operator panels. The browser presents its own bearer
-	# token; the panel nginx forwards only the operator/architect API paths.
+	# Review panel of the architect and its files/API remain on the existing
+	# receiver and deep reviewer links. The operator panel and the whole
+	# /api/operator surface moved to the panel host through the internal
+	# gateway; here they fall through to 404 so the public app host cannot
+	# expose operator API or run a second writer panel.
 	@app_panel {
-		path /painel /painel/* /assets/* /api/operator/* /api/briefing/architect/*
+		path /painel/revisao /painel/revisao/* /assets/* /api/briefing/architect/*
 	}
 	handle @app_panel {
+		header Cache-Control "private, no-store"
+		header X-Robots-Tag "noindex, nofollow, noarchive"
 		reverse_proxy panel:8080
 	}
 
