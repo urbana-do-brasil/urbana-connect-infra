@@ -58,11 +58,29 @@
 		reverse_proxy api:8081
 	}
 
+	# BEGIN legacy operator entry redirect
+	# I04: somente a entrada antiga exata /painel (GET/HEAD) vai para o novo
+	# host/sessao individual por redirecionamento temporario. Revisao, links
+	# profundos, /assets/*, API da arquiteta, arquivos e receptor continuam
+	# nas rotas existentes; qualquer outro caminho segue para 404.
+	@legacy_operator_entry {
+		method GET HEAD
+		path /painel /painel/
+	}
+	handle @legacy_operator_entry {
+		route {
+			header Cache-Control "private, no-store"
+			header X-Robots-Tag "noindex, nofollow, noarchive"
+			redir https://{$PANEL_HOST:painel.urbanadobrasil.com}{http.request.uri} 302
+		}
+	}
+	# END legacy operator entry redirect
+
 	# Review panel of the architect and its files/API remain on the existing
-	# receiver and deep reviewer links. The operator panel and the whole
-	# /api/operator surface moved to the panel host through the internal
-	# gateway; here they fall through to 404 so the public app host cannot
-	# expose operator API or run a second writer panel.
+	# receiver and deep reviewer links. The exact old /painel entry redirects
+	# above to the new panel host; the whole /api/operator surface and other
+	# operator paths stay 404 here so the public app host cannot expose
+	# operator API or run a second writer panel.
 	@app_panel {
 		path /painel/revisao /painel/revisao/* /assets/* /api/briefing/architect/*
 	}

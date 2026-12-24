@@ -50,16 +50,19 @@ proxy compartilhado ou serviços reais. O ensaio local usa Docker, hosts
   pela borda). A API passa a receber `OPERATOR_IDENTITY_ENABLED=true`,
   `OPERATOR_IDENTITY_ORIGIN=https://${PANEL_HOST}` e
   `OPERATOR_PANEL_BASE_URL=https://${PANEL_HOST}` (padrão
-  `painel.urbanadobrasil.com` quando `PANEL_HOST` não está definido). O token
-  legado e `OPERATOR_PANEL_ENABLED=true` permanecem temporariamente para a
-  transição da I04; a retirada faz parte dessa migração.
+  `painel.urbanadobrasil.com` quando `PANEL_HOST` não está definido). A I04
+  concluiu a transição: `OPERATOR_PANEL_ENABLED=false`,
+  `HERMES_POC_ENABLED=false`, `OPERATOR_PANEL_API_TOKEN` vazio e conciliação
+  legada default-off; não há token comum ativo.
 - `hml/asaas/Caddyfile.asaas`: receptor existente preserva webhooks
   (`/api/webhook`, `/api/payments/asaas/webhook`), páginas da cliente,
   `/painel/revisao` com links profundos, `/assets/*` e
-  `/api/briefing/architect/*`. O painel do operador (`/painel`) e todo
-  `/api/operator/*` deixam de existir nesse host público e caem em `404`, para
-  não expor API pelo host público nem permitir dois painéis escritores
-  simultâneos. Respostas de revisão recebem `Cache-Control: private, no-store`.
+  `/api/briefing/architect/*`. A entrada antiga exata `/painel` e `/painel/`
+  (`GET`/`HEAD`) recebe redirecionamento temporário `302` ao novo host,
+  preservando caminho e consulta; todo `/api/operator/*` e qualquer outra rota
+  continuam em `404`, para não expor API pelo host público nem permitir dois
+  painéis escritores simultâneos. O receptor recebe `PANEL_HOST` no Compose.
+  Respostas de revisão recebem `Cache-Control: private, no-store`.
 - `hml/operate.yml`: copia `Caddyfile.panel-gateway` para o diretório da stack,
   calcula o digest de configuração (`HML_PANEL_GATEWAY_CONFIG_SHA256`) para
   recriar o gateway quando o arquivo mudar e inclui `panel-gateway` entre os
@@ -120,12 +123,12 @@ em `asaas_webhook_edge`, sem rota para `asaas_delivery`. O receptor existente
 permanece em `asaas_webhook_edge` e `asaas_delivery` para páginas da cliente,
 webhooks e revisão da arquiteta.
 
-Como `/painel` e `/api/operator/*` foram retirados do receptor do host
-público, apenas o host do painel, pelo gateway, encaminha operações do
-operador. O token comum legado ainda existe na API para não quebrar o ensaio de
-transição; a I04 deve suspender escritas antigas, conciliar a fila, redirecionar
-a entrada antiga e desabilitar o token. Não aplique o bloco do novo host com o
-painel antigo acessível por outro domínio.
+Como `/api/operator/*` foi retirado do receptor do host público, apenas o host
+do painel, pelo gateway, encaminha operações do operador. A I04 suspendeu as
+escritas antigas, redireciona apenas a entrada exata `/painel`, desabilitou o
+token comum e a simulação e documenta a conciliação default-off e a reversão em
+`hml/operator-cutover/README.md`. Não aplique o bloco do novo host com o painel
+antigo acessível por outro domínio.
 
 ## Como reproduzir o ensaio local
 
@@ -167,23 +170,26 @@ público, receptor existente, gateway e borda Caddy simulados. Ele verifica:
 
 ## Resultados do ensaio local
 
-Execução de 23/12/2026 no worktree da I03, sem dados pessoais ou segredos:
+Execução original de 23/12/2026 no worktree da I03 e reexecução de 24/12/2026
+no worktree da I04 após a troca do operador, sem dados pessoais ou segredos:
 
 - Docker Engine `29.9.2`, Docker Compose `v5.6.1`.
 - Caddy local validado: `v2.11.4`
   (`caddy@sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b`).
-- `rehearse.py`: **128 verificações PASS**, código de saída `0`, cobrindo
+- `rehearse.py`: **131 verificações PASS**, código de saída `0`, cobrindo
   validação de Caddy/Compose, HTTPS, allowlist (incluindo
-  `messages/reconcile` e `release`), bloqueios, cache/ambiente, falha
-  explícita, host estranho, sonda local e isolamento de redes.
+  `messages/reconcile` e `release`), bloqueios, redirecionamento exato de
+  `/painel`, flag desligada/sem token comum, cache/ambiente, falha explícita,
+  host estranho, sonda local e isolamento de redes (reexecutado em 24/12/2026
+  após a I04).
 - Regressões executadas sem dados reais: `hml/site-recovery/rehearse.py`
-  (rotas legadas do receptor preservadas, código `0`) e
+  (rotas legadas do receptor preservadas, código `0`),
   `hml/site-preview/rehearse.py` com as imagens locais do S01/I02 (código
-  `0`, configuração Compose existente válida). `hml/asaas/test_finance.py`
-  passou.
+  `0`, configuração Compose existente válida) e `hml/asaas/test_finance.py`
+  passou. O ensaio da troca do operador está em `hml/operator-cutover/`.
 - Logs completos guardados fora do repositório em
-  `.local/execucao-urbana-v1/evidencias-i03/ensaio.log`,
-  `regressao-site-recovery.log` e `regressao-site-preview.log`.
+  `.local/execucao-urbana-v1/evidencias-i04/ensaio-panel-hml.log`,
+  `ensaio-site-recovery.log` e `ensaio-site-preview.log`.
 
 ## Pré-requisitos operacionais ainda pendentes
 
@@ -209,9 +215,11 @@ Nada abaixo foi feito nesta entrega; são condições para a ativação real:
    com senha em arquivo privado fora do Git; não versionar senha, token ou
    cookie. Validar login, saída, falha da API, revisão da arquiteta, arquivos,
    links profundos e receptor de fora da VPS com dados sintéticos.
-6. Na janela da I04, suspender escritas antigas, conciliar a fila, redirecionar
-   a entrada legada `/painel`, retirar `OPERATOR_PANEL_ENABLED`/token comum e
-   confirmar que existe um único escritor. Em caso de falha de autorização ou
+6. Na janela real da I04, suspender escritas antigas, conciliar a fila,
+   redirecionar a entrada legada `/painel`, retirar
+   `OPERATOR_PANEL_ENABLED`/token comum e confirmar que existe um único
+   escritor. O roteiro e o ensaio local reproduzível estão em
+   `hml/operator-cutover/README.md`. Em caso de falha de autorização ou
    destino errado, restaurar o Caddyfile e a stack anteriores imediatamente.
 
 ## Limites da validação

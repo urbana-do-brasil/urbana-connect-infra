@@ -18,7 +18,6 @@
       WHATSAPP_VERIFY_TOKEN: "{{ lookup('ansible.builtin.env', 'WHATSAPP_VERIFY_TOKEN') | default('', true) }}"
       WHATSAPP_APP_SECRET: "{{ lookup('ansible.builtin.env', 'WHATSAPP_APP_SECRET') | default('', true) }}"
     panel_environment:
-      OPERATOR_PANEL_API_TOKEN: "{{ lookup('ansible.builtin.env', 'OPERATOR_PANEL_API_TOKEN') | default('', true) }}"
       BRIEFING_ARCHITECT_TOKEN: "{{ lookup('ansible.builtin.env', 'BRIEFING_ARCHITECT_TOKEN') | default('', true) }}"
     is_apply: "{{ hml_action == 'apply' }}"
     manage_hermes_release: "{{ is_apply | bool and (hml_manage_hermes_release | default(not (hml_acceptance | default(false) | bool)) | bool) }}"
@@ -97,10 +96,9 @@
     - name: Validar credenciais do painel e imagem publicada
       ansible.builtin.assert:
         that:
-          - panel_environment.OPERATOR_PANEL_API_TOKEN is match('^[a-f0-9]{64}$')
           - panel_environment.BRIEFING_ARCHITECT_TOKEN is match('^[a-f0-9]{64}$')
           - panel_image_override is match('^ghcr[.]io/.+@sha256:[0-9a-f]{64}$')
-        fail_msg: O apply exige os dois tokens do painel e a imagem do painel por digest.
+        fail_msg: O apply exige o token da arquiteta e a imagem do painel por digest.
       no_log: true
       when: (asaas_sandbox | bool) and (is_apply | bool)
 

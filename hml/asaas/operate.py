@@ -9,7 +9,6 @@ from pathlib import Path
 SECRET_FORMATS = {
     "ASAAS_API_KEY": r"\$aact_hmlg_[A-Za-z0-9]+",
     "ASAAS_WEBHOOK_TOKEN": r"[a-f0-9]{64}",
-    "OPERATOR_PANEL_API_TOKEN": r"[a-f0-9]{64}",
     "BRIEFING_ARCHITECT_TOKEN": r"[a-f0-9]{64}",
 }
 FINANCE_SECRET_FORMATS = {"URBANA_FINANCE_TOKEN": r"[a-f0-9]{64}"}
