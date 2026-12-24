@@ -191,7 +191,6 @@ def synthetic_stack_env(panel_host=None):
         "HERMES_MODEL": "fixture",
         "PRIVATE_LINK_CODE_SECRET": "fixture",
         "OPENROUTER_API_KEY": "fixture",
-        "OPERATOR_PANEL_API_TOKEN": "b" * 64,
         "BRIEFING_ARCHITECT_TOKEN": "c" * 64,
         "WHATSAPP_PHONE_NUMBER_ID": "0000000000",
         "HML_PANEL_GATEWAY_CONFIG_SHA256": "d" * 64,
@@ -267,6 +266,16 @@ def validate_compose(workspace):
             raise RuntimeError(f"Compose {label}: origem da identidade do operador divergente.")
         if api_env.get("OPERATOR_PANEL_BASE_URL") != f"https://{expected_host}":
             raise RuntimeError(f"Compose {label}: base do painel do operador divergente.")
+        if str(api_env.get("OPERATOR_PANEL_ENABLED", "")).lower() != "false":
+            raise RuntimeError(f"Compose {label}: painel legado deve ficar desligado.")
+        if str(api_env.get("HERMES_POC_ENABLED", "")).lower() != "false":
+            raise RuntimeError(f"Compose {label}: simulacao Hermes deve ficar desligada.")
+        if str(api_env.get("OPERATOR_PANEL_API_TOKEN", "")) != "":
+            raise RuntimeError(f"Compose {label}: token comum do painel deve estar ausente/vazio.")
+        if str(api_env.get("OPERATOR_LEGACY_RECONCILIATION_ENABLED", "")).lower() != "false":
+            raise RuntimeError(f"Compose {label}: conciliacao legada deve ficar default-off.")
+        if (services["asaas-webhook"].get("environment") or {}).get("PANEL_HOST") != expected_host:
+            raise RuntimeError(f"Compose {label}: receptor sem PANEL_HOST para o redirecionamento.")
         published = []
         for name, service in services.items():
             for port in service.get("ports") or []:
@@ -631,7 +640,7 @@ def https_request(port, host, method, path, ca_file, *, headers=None, body=None)
 
 def expect_https(port, host, method, path, expected_status, ca_file, *, headers=None, body=None,
                  required_headers=None, forbidden_headers=None, body_contains=None, body_absent=None,
-                 forbid_set_cookie=False, forbid_fixture_hits=None, label=None):
+                 forbid_set_cookie=False, forbid_fixture_hits=None, location=None, label=None):
     status, response_headers, set_cookies, payload = https_request(
         port, host, method, path, ca_file, headers=headers, body=body
     )
@@ -645,6 +654,8 @@ def expect_https(port, host, method, path, expected_status, ca_file, *, headers=
     for key in forbidden_headers or []:
         if key.lower() in response_headers:
             raise RuntimeError(f"{label}: cabecalho proibido presente: {key}.")
+    if location is not None and response_headers.get("location") != location:
+        raise RuntimeError(f"{label}: Location divergente.")
     for snippet in body_contains or []:
         if snippet not in payload.decode("utf-8", errors="replace"):
             raise RuntimeError(f"{label}: corpo sem o trecho esperado.")
@@ -742,7 +753,7 @@ class Rehearsal:
         self.create_container("site", "site", self.front_network, ["site-public"],
                               workspace / "site.Caddyfile")
         self.create_container("receiver", "asaas-webhook", self.edge_network, ["asaas-webhook"],
-                              workspace / "Caddyfile.asaas")
+                              workspace / "Caddyfile.asaas", env_file=panel_env)
         self.connect_network("receiver", self.delivery_network)
         self.create_container("gateway", "panel-gateway", self.edge_network, ["panel-gateway"],
                               workspace / "Caddyfile.panel-gateway", env_file=panel_env)
@@ -920,8 +931,8 @@ class Rehearsal:
             label="GET app-hml/pagamento/dados-fiscais -> pagina da cliente preservada",
         )
         for method, path in (
-            ("GET", "/painel"),
-            ("GET", "/painel/"),
+            ("GET", "/painel/outro"),
+            ("POST", "/painel"),
             ("GET", "/api/operator/session"),
             ("POST", "/api/operator/session"),
             ("GET", "/api/operator/accounts"),
@@ -937,6 +948,24 @@ class Rehearsal:
                 forbid_fixture_hits={"api", "panel"},
                 label=f"{method} app-hml{path} -> 404 sem operador/API",
             )
+
+        expect_https(
+            port, "app-hml.urbana.test", "GET", "/painel", 302, certificate,
+            required_headers=base_headers,
+            location=f"https://{PANEL_HOST_TEST}/painel",
+            forbid_fixture_hits={"api", "panel", "site"},
+            label="GET app-hml/painel -> redirecionamento temporario ao novo host",
+        )
+        expect_https(
+            port, "app-hml.urbana.test", "GET", "/painel/", 302, certificate,
+            location=f"https://{PANEL_HOST_TEST}/painel/",
+            label="GET app-hml/painel/ -> redirecionamento temporario ao novo host",
+        )
+        expect_https(
+            port, "app-hml.urbana.test", "GET", "/painel?origem=legado", 302, certificate,
+            location=f"https://{PANEL_HOST_TEST}/painel?origem=legado",
+            label="GET app-hml/painel com consulta -> consulta preservada no redirecionamento",
+        )
 
         # PAINEL: ESTATICOS, REVISAO, LINKS PROFUNDOS E ISOLAMENTO DE CABECALHOS
         status, headers, set_cookies, body = self.assert_panel_cache_headers(

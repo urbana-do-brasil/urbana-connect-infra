@@ -26,7 +26,13 @@ services:
       MINORS_CONSENT_PAGE_BASE_URL: ${HML_ORIGIN:?defina HML_ORIGIN}
       BRIEFING_COOKIE_SECURE: ${BRIEFING_COOKIE_SECURE:-false}
       BRIEFING_POC_FIXTURES_ENABLED: 'false'
-      OPERATOR_PANEL_ENABLED: 'true'
+      # I04: painel legado, token comum e simulacao Hermes ficam desligados.
+      HERMES_POC_ENABLED: 'false'
+      OPERATOR_PANEL_ENABLED: 'false'
+      OPERATOR_PANEL_API_TOKEN: ''
+      OPERATOR_LEGACY_RECONCILIATION_ENABLED: 'false'
+      OPERATOR_LEGACY_RECONCILIATION_TOKEN: ''
+      OPERATOR_LEGACY_RECONCILIATION_PRINCIPAL_ID: ${OPERATOR_LEGACY_RECONCILIATION_PRINCIPAL_ID:-legacy-reconciliation}
       OPERATOR_PANEL_BASE_URL: https://${PANEL_HOST:-painel.urbanadobrasil.com}
       OPERATOR_IDENTITY_ENABLED: ${OPERATOR_IDENTITY_ENABLED:-true}
       OPERATOR_IDENTITY_ORIGIN: https://${PANEL_HOST:-painel.urbanadobrasil.com}
@@ -39,7 +45,6 @@ services:
       OPERATOR_PANEL_NOTIFICATIONS_SMTP_PROXYPORT: '3128'
       OPERATOR_PANEL_NOTIFICATIONS_SMTP_USERNAME: ${HML_HANDOFF_MAIL_LOGIN:-}
       OPERATOR_PANEL_NOTIFICATIONS_SMTP_PASSWORD: ${URBANA_HML_SMTP_APP_PASSWORD:-}
-      OPERATOR_PANEL_API_TOKEN: ${OPERATOR_PANEL_API_TOKEN:?defina OPERATOR_PANEL_API_TOKEN}
       BRIEFING_ARCHITECT_MODE: local-simulated
       BRIEFING_DEFAULT_ARCHITECT_ID: arquiteta-hml
       BRIEFING_ARCHITECT_ID: arquiteta-hml
@@ -107,6 +112,8 @@ services:
     depends_on:
       api:
         condition: service_healthy
+    environment:
+      PANEL_HOST: ${PANEL_HOST:-painel.urbanadobrasil.com}
     networks: [asaas_delivery, asaas_webhook_edge]
     labels:
       br.com.urbana.hml.webhook-config: ${HML_ASAAS_WEBHOOK_CONFIG_SHA256:-}

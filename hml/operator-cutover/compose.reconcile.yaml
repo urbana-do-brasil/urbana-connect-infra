@@ -1,0 +1,21 @@
+# Overlay temporario da janela autorizada de conciliacao de atendimentos
+# legados sem responsavel identificavel (issue #26 / I04).
+#
+# O endpoint administrativo permanece default-off na configuracao normal
+# (hml/asaas/compose.asaas.yaml). Use este overlay apenas durante a janela,
+# com OPERATOR_LEGACY_RECONCILIATION_TOKEN preenchido fora do Git no arquivo
+# privado do ambiente. Nao reutilize OPERATOR_PANEL_API_TOKEN (retirado) nem
+# o cookie de sessao do painel. Remova o overlay e reaplique ao encerrar.
+#
+# Exemplo de uso (sem gravar segredos no repositorio):
+#   docker compose --project-name urbana-connect-hml-asaas \
+#     --project-directory "$HML_DIR" --env-file "$HML_ENV_FILE" \
+#     --file hml/compose.yaml --file hml/asaas/compose.asaas.yaml \
+#     --file hml/operator-cutover/compose.reconcile.yaml \
+#     config --quiet
+services:
+  api:
+    environment:
+      OPERATOR_LEGACY_RECONCILIATION_ENABLED: 'true'
+      OPERATOR_LEGACY_RECONCILIATION_TOKEN: ${OPERATOR_LEGACY_RECONCILIATION_TOKEN:?defina OPERATOR_LEGACY_RECONCILIATION_TOKEN na janela autorizada}
+      OPERATOR_LEGACY_RECONCILIATION_PRINCIPAL_ID: ${OPERATOR_LEGACY_RECONCILIATION_PRINCIPAL_ID:-legacy-reconciliation}
