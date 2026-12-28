@@ -20,10 +20,12 @@ referência da API em `deployed-image-main` e segue a seleção de digests do
 O bloco do host HTTPS do painel está em
 [`hml/panel-hml/Caddyfile.panel`](../panel-hml/Caddyfile.panel) e depende da
 variável `PANEL_HOST` no ambiente do Caddy compartilhado, igual ao valor do
-arquivo privado da stack. Inclua-o somente na janela autorizada da I06, depois
-de confirmar DNS e certificado de `painel.urbanadobrasil.com`, preservando o
-bloco existente de `app-hml` e `asaas-hml`. O bloco encaminha apenas ao
-gateway interno `panel-gateway:8080` na rede
+arquivo privado da stack; na VPS compartilhada sem essa variável, use o mesmo
+bloco com `painel.urbanadobrasil.com` literal. Inclua-o somente na janela
+autorizada da I06, depois de confirmar DNS e certificado de
+`painel.urbanadobrasil.com`, preservando o bloco existente de `app-hml` e
+`asaas-hml`. O bloco encaminha apenas ao gateway interno
+`panel-gateway:8080` na rede
 `urbana-connect-hml-asaas_asaas_webhook_edge`; detalhes, contrato de rotas e
 ensaio local estão em [hml/panel-hml/README.md](../panel-hml/README.md).
 

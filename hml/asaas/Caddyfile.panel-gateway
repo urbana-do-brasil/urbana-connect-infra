@@ -4,26 +4,12 @@
 # homologacao. A borda HTTPS do Caddy compartilhado alcanca apenas este servico
 # em panel-gateway:8080. O gateway valida o Host do painel, encaminha somente as
 # rotas permitidas e nunca possui destino alternativo ou fallback.
-# Os upstreams sao fixos: painel estatico em panel:8080 e Connect interno em
-# urbana-connect:8081 (alias da API na rede asaas_delivery).
+# Os upstreams sao fixos: painel legado/revisao em panel:8080 e a interface
+# nova (site/painel) em operator-ui:3000, ambos na rede asaas_delivery.
 
 {
 	admin off
 	auto_https off
-}
-
-(operator_api_proxy) {
-	reverse_proxy urbana-connect:8081 {
-		header_up Host urbana-connect
-		header_up -Proxy-Authorization
-		header_up X-Forwarded-Proto "https"
-		header_up X-Forwarded-Host {$PANEL_HOST}
-		transport http {
-			dial_timeout 2s
-			response_header_timeout 15s
-		}
-		header_down -Server
-	}
 }
 
 # Sonda local do container; nao escuta em rede externa.
@@ -51,11 +37,21 @@ http://127.0.0.1:8082 {
 		respond `{"error":"not_found","environment":"homologation"}` 404
 	}
 
-	@panel_static {
+	# Entrada antiga do painel do operador vai para o login da interface nova.
+	@legacy_entry {
 		method GET HEAD
-		path /painel /painel/ /painel/* /assets/*
+		path /painel /painel/
 	}
-	handle @panel_static {
+	handle @legacy_entry {
+		redir https://{$PANEL_HOST}/login?{http.request.uri.query} 302
+	}
+
+	# Revisao da arquiteta e arquivos continuam no painel legado.
+	@review {
+		method GET HEAD
+		path /painel/revisao /painel/revisao/* /assets/*
+	}
+	handle @review {
 		reverse_proxy panel:8080 {
 			header_up Host panel
 			header_up -Cookie
@@ -67,11 +63,12 @@ http://127.0.0.1:8082 {
 		}
 	}
 
-	@architect_api {
+	# API da arquiteta usa a credencial propria no cabecalho Authorization.
+	@architect {
 		method GET POST
 		path /api/briefing/architect/*
 	}
-	handle @architect_api {
+	handle @architect {
 		reverse_proxy panel:8080 {
 			header_up -Cookie
 			header_up -Proxy-Authorization
@@ -83,28 +80,46 @@ http://127.0.0.1:8082 {
 		}
 	}
 
-	@operator_get {
+	# Interface nova (Urbana Site / painel): apenas paginas e estaticos.
+	@ui {
 		method GET HEAD
-		path_regexp ^/api/operator/(session|accounts|accounts/[A-Za-z0-9._:-]{1,160}|conversations|conversations/[A-Za-z0-9._:-]{1,160})$
+		path / /login /primeiro-acesso /atendimento /equipe /senha /painel/decors /_next/static/* /urbana/* /favicon.ico /icon.png /apple-icon.png
 	}
-	handle @operator_get {
-		import operator_api_proxy
+	handle @ui {
+		reverse_proxy operator-ui:3000 {
+			header_up Host {$PANEL_HOST}
+			header_up -Proxy-Authorization
+			header_up X-Forwarded-Proto "https"
+			header_up X-Forwarded-Host {$PANEL_HOST}
+			transport http {
+				dial_timeout 2s
+				response_header_timeout 20s
+			}
+			header_down -Server
+		}
 	}
 
-	@operator_post {
-		method POST
-		path_regexp ^/api/operator/(session|session/activity|session/first-access|session/password|accounts|accounts/[A-Za-z0-9._:-]{1,160}/(access-reset|deactivate|reactivate)|conversations/[A-Za-z0-9._:-]{1,160}/(assume|messages|messages/reconcile|ownership/urba|release))$
+	# Rotas internas do painel novo; o Next encaminha ao Connect pela rede
+	# interna e aplica a propria allowlist de caminhos e metodos.
+	@panel_api {
+		method GET HEAD POST DELETE
+		path /api/panel/*
 	}
-	handle @operator_post {
-		import operator_api_proxy
-	}
-
-	@operator_delete {
-		method DELETE
-		path /api/operator/session
-	}
-	handle @operator_delete {
-		import operator_api_proxy
+	handle @panel_api {
+		request_body {
+			max_size 256KB
+		}
+		reverse_proxy operator-ui:3000 {
+			header_up Host {$PANEL_HOST}
+			header_up -Proxy-Authorization
+			header_up X-Forwarded-Proto "https"
+			header_up X-Forwarded-Host {$PANEL_HOST}
+			transport http {
+				dial_timeout 2s
+				response_header_timeout 20s
+			}
+			header_down -Server
+		}
 	}
 
 	handle {

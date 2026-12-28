@@ -94,6 +94,9 @@ def main():
     parser.add_argument("--openrouter", action="store_true", help="Carrega a chave do modelo no apply.")
     parser.add_argument("--api-image", help="Sobrescreve API_IMAGE no apply, sem gravar segredos.")
     parser.add_argument("--panel-image", help="Sobrescreve PAINEL_IMAGE no apply, sem gravar segredos.")
+    parser.add_argument("--operator-ui-image", help="Sobrescreve OPERATOR_UI_IMAGE no apply, sem gravar segredos.")
+    parser.add_argument("--extra-compose-file", type=Path,
+                        help="Inclui um overlay Compose adicional no apply (por exemplo, bootstrap restrito).")
     parser.add_argument("--hermes-source", type=Path, help="Usa o perfil Hermes da revisão da aplicação.")
     parser.add_argument("--hermes-rollback", action="store_true",
                         help="Usa a imagem reserva aprovada no apply.")
@@ -113,11 +116,18 @@ def main():
             environment["API_IMAGE"] = args.api_image
         if args.panel_image:
             environment["PAINEL_IMAGE"] = args.panel_image
+        if args.operator_ui_image:
+            environment["OPERATOR_UI_IMAGE"] = args.operator_ui_image
+        if args.extra_compose_file is not None:
+            if not args.extra_compose_file.is_file():
+                raise SystemExit("O overlay Compose adicional não existe.")
     playbook = Path(__file__).resolve().parents[1] / "operate.yml"
     command = [args.ansible, "-i", str(args.inventory), str(playbook),
                "-e", "hml_asaas_sandbox=true", "-e", "hml_action=" + args.action]
     if args.hermes_source is not None:
         command.extend(["-e", json.dumps({"hml_hermes_source": str(args.hermes_source.resolve())})])
+    if args.extra_compose_file is not None:
+        command.extend(["-e", json.dumps({"hml_extra_compose_file": str(args.extra_compose_file.resolve())})])
     if args.hermes_rollback:
         command.extend(["-e", "hml_hermes_rollback=true"])
     os.execvpe(args.ansible, command, environment)

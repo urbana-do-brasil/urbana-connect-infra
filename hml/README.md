@@ -72,7 +72,24 @@ O projeto Asaas publica o painel da arquiteta em `/painel/revisao` no receptor e
 
 O receptor encaminha apenas `/painel/revisao`, links profundos, `/assets/*` e `/api/briefing/architect/*`; `/api/operator/*` permanece 404 no host público e a entrada antiga exata `/painel` (GET/HEAD) redireciona temporariamente ao novo host. O gateway interno encaminha ao Connect somente a allowlist de rotas da sessão individual e nega qualquer outra rota, com exceção da revisão/estáticos. O painel roda como UID 101; a imagem ajusta `/etc/nginx/conf.d` para o entrypoint.
 
-O `BRIEFING_ARCHITECT_TOKEN` é digitado no painel de revisão. O operador autentica-se por sessão individual (cookie `__Host-urbana-operator`), sem token comum; `OPERATOR_PANEL_ENABLED=false`, `OPERATOR_PANEL_API_TOKEN` vazio e `HERMES_POC_ENABLED=false` na configuração da homologação. O `stack.env` define `SCHEDULING_BOOKING_URL` (pode ser fictício no ensaio) e `PANEL_POC_TOKEN`, um valor interno das rotas POC do nginx. O `ssh-deploy.py` versionado em `hml/asaas/ssh-deploy.py` deve ser instalado no destino como o comando forçado da chave de deploy, modo 700. O roteiro e o ensaio da troca controlada, incluindo reversão e conciliação administrativa default-off, estão em `hml/operator-cutover/README.md`.
+O `BRIEFING_ARCHITECT_TOKEN` é digitado no painel de revisão. O operador autentica-se por sessão individual (cookie `__Host-urbana-operator`), sem token comum; `OPERATOR_PANEL_ENABLED=false`, `OPERATOR_PANEL_API_TOKEN` vazio e `HERMES_POC_ENABLED=false` na configuração da homologação. O `stack.env` define `SCHEDULING_BOOKING_URL` (pode ser fictício no ensaio) e `PANEL_POC_TOKEN`, um valor interno das rotas POC do nginx. O `ssh-deploy.py` versionado em `hml/asaas/ssh-deploy.py` deve ser instalado no destino como o comando forçado da chave de deploy, modo 700.
+
+### Painel do operador com sessão individual
+
+A interface nova do painel (Urbana Site) roda no serviço `operator-ui`, fixada
+por digest em `OPERATOR_UI_IMAGE`, na rede interna `asaas_delivery`. O
+`panel-gateway` encaminha apenas as páginas e `/api/panel/*` para
+`operator-ui:3000`, mantém revisão, links profundos, `/assets/*` e a API da
+arquiteta no painel legado e redireciona a entrada antiga `/painel` para
+`/login` no host do painel. O host público `app-hml` recebe `302` de `/painel`
+para o novo host e mantém `/api/operator/*` em `404`.
+
+A primeira conta CEO é criada pelo bootstrap restrito do Connect
+(`OPERATOR_IDENTITY_BOOTSTRAP_*`) em um `apply` temporário com overlay privado
+contendo o arquivo de senha somente leitura. Depois de confirmar a criação e o
+login, remova o overlay e o arquivo e reaplique a configuração padrão; o
+bootstrap volta a `false` e a conta permanece. O `stack.env` privado deve
+conter `PANEL_HOST=painel.urbanadobrasil.com` e `OPERATOR_UI_IMAGE` por digest. O roteiro e o ensaio da troca controlada, incluindo reversão e conciliação administrativa default-off, estão em `hml/operator-cutover/README.md`.
 
 Para o aceite do provedor, aplique com `hml_acceptance: false`, um modelo de teste com suporte às ferramentas do Hermes e uma chave de teste do OpenRouter, seguindo os pré-requisitos acima. Depois da publicação autorizada do ingress e do registro do webhook:
 

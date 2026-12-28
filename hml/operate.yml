@@ -19,6 +19,11 @@
       WHATSAPP_APP_SECRET: "{{ lookup('ansible.builtin.env', 'WHATSAPP_APP_SECRET') | default('', true) }}"
     panel_environment:
       BRIEFING_ARCHITECT_TOKEN: "{{ lookup('ansible.builtin.env', 'BRIEFING_ARCHITECT_TOKEN') | default('', true) }}"
+    bootstrap_environment:
+      OPERATOR_IDENTITY_BOOTSTRAP_ENABLED: "{{ lookup('ansible.builtin.env', 'OPERATOR_IDENTITY_BOOTSTRAP_ENABLED') | default('', true) }}"
+      OPERATOR_IDENTITY_BOOTSTRAP_EMAIL: "{{ lookup('ansible.builtin.env', 'OPERATOR_IDENTITY_BOOTSTRAP_EMAIL') | default('', true) }}"
+      OPERATOR_IDENTITY_BOOTSTRAP_NAME: "{{ lookup('ansible.builtin.env', 'OPERATOR_IDENTITY_BOOTSTRAP_NAME') | default('', true) }}"
+      OPERATOR_IDENTITY_BOOTSTRAP_PASSWORD_FILE: "{{ lookup('ansible.builtin.env', 'OPERATOR_IDENTITY_BOOTSTRAP_PASSWORD_FILE') | default('', true) }}"
     is_apply: "{{ hml_action == 'apply' }}"
     manage_hermes_release: "{{ is_apply | bool and (hml_manage_hermes_release | default(not (hml_acceptance | default(false) | bool)) | bool) }}"
     hermes_release: "{{ lookup('ansible.builtin.file', playbook_dir + '/hermes-release.json') | from_json }}"
@@ -32,6 +37,7 @@
       HML_PANEL_GATEWAY_CONFIG_SHA256: "{{ lookup('ansible.builtin.file', playbook_dir + '/asaas/Caddyfile.panel-gateway', rstrip=false) | hash('sha256') }}"
     api_image_override: "{{ lookup('ansible.builtin.env', 'API_IMAGE') }}"
     panel_image_override: "{{ lookup('ansible.builtin.env', 'PAINEL_IMAGE') }}"
+    operator_ui_image_override: "{{ lookup('ansible.builtin.env', 'OPERATOR_UI_IMAGE') }}"
     openrouter_override: "{{ lookup('ansible.builtin.env', 'OPENROUTER_API_KEY') }}"
     apply_environment: >-
       {{ config_digests
@@ -40,9 +46,11 @@
          | combine(handoff_mail_environment if (asaas_sandbox | bool) else {})
          | combine(whatsapp_environment if (asaas_sandbox | bool) else {})
          | combine(panel_environment if (asaas_sandbox | bool) else {})
+         | combine(bootstrap_environment if (asaas_sandbox | bool) else {})
          | combine({'API_IMAGE': api_image_override} if api_image_override else {})
          | combine({'HERMES_IMAGE': hermes_target} if (manage_hermes_release | bool) else {})
          | combine({'PAINEL_IMAGE': panel_image_override} if ((asaas_sandbox | bool) and panel_image_override) else {})
+         | combine({'OPERATOR_UI_IMAGE': operator_ui_image_override} if ((asaas_sandbox | bool) and operator_ui_image_override) else {})
          | combine({'OPENROUTER_API_KEY': openrouter_override} if ((asaas_sandbox | bool) and openrouter_override) else {}) }}
     compose:
       - docker
@@ -58,7 +66,8 @@
     compose_files: >-
       {{ compose + (['--file', hml_dir + '/compose.acceptance.yaml']
          if (hml_acceptance | default(false) | bool) else [])
-         + (['--file', hml_dir + '/compose.asaas.yaml'] if (asaas_sandbox | bool) else []) }}
+         + (['--file', hml_dir + '/compose.asaas.yaml'] if (asaas_sandbox | bool) else [])
+         + (['--file', hml_extra_compose_file] if (hml_extra_compose_file | default('')) else []) }}
   tasks:
     - name: Validar destino e operação
       ansible.builtin.assert:
@@ -93,12 +102,13 @@
       no_log: true
       when: (asaas_sandbox | bool) and (is_apply | bool)
 
-    - name: Validar credenciais do painel e imagem publicada
+    - name: Validar credenciais do painel e imagens publicadas
       ansible.builtin.assert:
         that:
           - panel_environment.BRIEFING_ARCHITECT_TOKEN is match('^[a-f0-9]{64}$')
           - panel_image_override is match('^ghcr[.]io/.+@sha256:[0-9a-f]{64}$')
-        fail_msg: O apply exige o token da arquiteta e a imagem do painel por digest.
+          - operator_ui_image_override is match('^ghcr[.]io/urbana-do-brasil/urbana-site@sha256:[0-9a-f]{64}$')
+        fail_msg: O apply exige o token da arquiteta, a imagem do painel legado e a imagem da interface por digest.
       no_log: true
       when: (asaas_sandbox | bool) and (is_apply | bool)
 
@@ -313,7 +323,7 @@
             (hml_running.stdout_lines | sort) ==
             ([] if hml_action == 'pause' else
              (['api', 'hermes', 'model-proxy', 'mongodb'] +
-              (['asaas-egress', 'asaas-webhook', 'panel', 'panel-gateway'] if (asaas_sandbox | bool) else [])) | sort)
+              (['asaas-egress', 'asaas-webhook', 'panel', 'panel-gateway', 'operator-ui'] if (asaas_sandbox | bool) else [])) | sort)
 
     - name: Confirmar e registrar a imagem do Hermes após o apply
       when: manage_hermes_release | bool

@@ -36,6 +36,10 @@ services:
       OPERATOR_PANEL_BASE_URL: https://${PANEL_HOST:-painel.urbanadobrasil.com}
       OPERATOR_IDENTITY_ENABLED: ${OPERATOR_IDENTITY_ENABLED:-true}
       OPERATOR_IDENTITY_ORIGIN: https://${PANEL_HOST:-painel.urbanadobrasil.com}
+      OPERATOR_IDENTITY_BOOTSTRAP_ENABLED: ${OPERATOR_IDENTITY_BOOTSTRAP_ENABLED:-false}
+      OPERATOR_IDENTITY_BOOTSTRAP_EMAIL: ${OPERATOR_IDENTITY_BOOTSTRAP_EMAIL:-}
+      OPERATOR_IDENTITY_BOOTSTRAP_NAME: ${OPERATOR_IDENTITY_BOOTSTRAP_NAME:-}
+      OPERATOR_IDENTITY_BOOTSTRAP_PASSWORD_FILE: ${OPERATOR_IDENTITY_BOOTSTRAP_PASSWORD_FILE:-}
       OPERATOR_PANEL_NOTIFICATIONS_ENABLED: ${HML_HANDOFF_EMAIL_ENABLED:-false}
       OPERATOR_PANEL_NOTIFICATIONS_SENDER: ${HML_HANDOFF_MAIL_FROM:-}
       OPERATOR_PANEL_NOTIFICATIONS_RECIPIENT: ${HML_HANDOFF_MAIL_TO:-}
@@ -69,6 +73,31 @@ services:
       HERMES_POC_API_TOKEN: ${PANEL_POC_TOKEN:-painel-hml-dummy-token-0000000000000000}
     networks: [asaas_delivery]
 
+  operator-ui:
+    image: ${OPERATOR_UI_IMAGE:?defina o digest da interface publicada}
+    restart: unless-stopped
+    cpus: 0.25
+    mem_limit: 256m
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks: [asaas_delivery]
+    environment:
+      URBANA_PANEL_ENV: homologation
+      URBANA_PANEL_HOST: ${PANEL_HOST:-painel.urbanadobrasil.com}
+      URBANA_PANEL_ORIGIN: https://${PANEL_HOST:-painel.urbanadobrasil.com}
+      URBANA_CONNECT_URL: http://urbana-connect:8081
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/healthz').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 5s
+      timeout: 3s
+      start_period: 15s
+      retries: 12
+
   panel-gateway:
     image: ${PANEL_GATEWAY_IMAGE:-docker.io/library/caddy:2.11.4-alpine@sha256:6aeddd44c3078b0f9a35206472a11420648a79c184603ef95957d0a20044cb2b}
     restart: unless-stopped
@@ -79,6 +108,8 @@ services:
         condition: service_healthy
       panel:
         condition: service_started
+      operator-ui:
+        condition: service_healthy
     networks: [asaas_delivery, asaas_webhook_edge]
     labels:
       br.com.urbana.hml.panel-gateway-config: ${HML_PANEL_GATEWAY_CONFIG_SHA256:-}
