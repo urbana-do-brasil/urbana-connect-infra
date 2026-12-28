@@ -1,0 +1,37 @@
+name: urbana-site-preview
+
+services:
+  site-preview:
+    image: ${SITE_IMAGE:?defina SITE_IMAGE com digest imutável}
+    restart: unless-stopped
+    cpus: 0.25
+    mem_limit: 256m
+    pids_limit: 128
+    read_only: true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=16m
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    networks: [preview_edge]
+    expose: ['3000']
+    environment:
+      NODE_ENV: production
+      NEXT_TELEMETRY_DISABLED: '1'
+      HOSTNAME: 0.0.0.0
+      PORT: '3000'
+      URBANA_PUBLIC_HOSTS: ${PREVIEW_A_HOST:?defina PREVIEW_A_HOST},${PREVIEW_B_HOST:?defina PREVIEW_B_HOST}
+      URBANA_PANEL_HOST: ${PREVIEW_PANEL_HOST:?defina PREVIEW_PANEL_HOST}
+      URBANA_PUBLIC_ORIGIN: https://${PREVIEW_A_HOST:?defina PREVIEW_A_HOST}
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:' + process.env.PORT + '/healthz').then(r => { if (!r.ok) process.exit(1) }).catch(() => process.exit(1))"]
+      interval: 10s
+      timeout: 5s
+      start_period: 10s
+      retries: 12
+
+networks:
+  preview_edge:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated

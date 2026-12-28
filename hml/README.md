@@ -2,6 +2,12 @@
 
 O projeto Compose `urbana-connect-hml` sobe API, MongoDB, Hermes e um proxy de saída para o modelo. Só a API é publicada, no loopback do destino. MongoDB não compartilha rede com Hermes. Os volumes do projeto guardam o banco, os anexos privados e o diretório de estado do Hermes.
 
+A configuração e o ensaio local da [prévia privada do site por HTTPS](site-preview/README.md) ficam em projeto Compose separado, sem alterar DNS ou serviços reais nesta entrega.
+
+O host HTTPS do painel em homologação, o gateway interno que encaminha somente as operações permitidas do operador e o ensaio local da [I03](panel-hml/README.md) ficam em `hml/panel-hml/` e no overlay Asaas. O receptor existente mantém `/painel/revisao`, links profundos, recursos, credencial da arquiteta e webhooks; a entrada antiga exata `/painel` (GET/HEAD) recebe redirecionamento temporário ao novo host e `/api/operator/*` permanece 404 no host público.
+
+A troca controlada do operador da [I04](operator-cutover/README.md) desliga `OPERATOR_PANEL_ENABLED`, `OPERATOR_PANEL_API_TOKEN` e `HERMES_POC_ENABLED` na homologação. Só o painel novo autenticado escreve; a conciliação administrativa da fila legada é default-off e usa token próprio apenas na janela autorizada.
+
 ## Pré-requisitos
 
 - Um destino Linux com Python 3, Docker Engine 28 ou superior e Compose com suporte a `up --wait` e `start --wait`. O controlador precisa de Ansible. Em uma máquina separada, use SSH e verifique a chave do host. Na VPS compartilhada autorizada, execute localmente e confira a folga de CPU, memória e disco antes de aplicar. O Compose limita CPU e memória por serviço e publica a API somente no loopback. A rede de dados usa uma bridge isolada, sem endereço para processos da VPS.
@@ -42,7 +48,7 @@ O script semeia no MongoDB apenas a liberação fictícia do briefing. A convers
 
 O modo Asaas opera o projeto `urbana-connect-hml-asaas`, com volumes próprios. Use um diretório, inventário e porta local de API distintos da prova padrão. A API deve ser construída a partir da versão do `urbana-connect` que aceita `ASAAS_PROXY_URL`. O proxy dedicado permite apenas conexões HTTPS a `api-sandbox.asaas.com`. Use `hml_acceptance: true` para verificar separadamente a infraestrutura privada do Sandbox com o modelo local simulado. Esse modelo só emite texto fixo. A cobrança pelo fluxo do Urbana requer o modelo de teste descrito abaixo. A liberação por fixture fica desabilitada em todo o modo Asaas.
 
-No arquivo de ambiente da stack, configure as imagens fixadas e a origem da API no loopback. No projeto `urbana-connect-hml` do Bitwarden Secrets Manager, armazene `ASAAS_API_KEY` do Sandbox, `ASAAS_WEBHOOK_TOKEN` (64 hex), `OPERATOR_PANEL_API_TOKEN` e `BRIEFING_ARCHITECT_TOKEN` (64 hex cada), além das quatro credenciais `WHATSAPP_*`. O controlador usa um token de máquina do Bitwarden. Guarde o token em um arquivo privado fora do Git. O comando abaixo carrega os segredos no processo do Ansible. O Compose recebe as chaves diretamente, sem interpolar o `$` em um arquivo de ambiente.
+No arquivo de ambiente da stack, configure as imagens fixadas e a origem da API no loopback. No projeto `urbana-connect-hml` do Bitwarden Secrets Manager, armazene `ASAAS_API_KEY` do Sandbox, `ASAAS_WEBHOOK_TOKEN` (64 hex) e `BRIEFING_ARCHITECT_TOKEN` (64 hex), além das quatro credenciais `WHATSAPP_*` e `URBANA_FINANCE_TOKEN` quando usados. O token comum `OPERATOR_PANEL_API_TOKEN` foi retirado na I04 e não é mais carregado. O controlador usa um token de máquina do Bitwarden. Guarde o token em um arquivo privado fora do Git. O comando abaixo carrega os segredos no processo do Ansible. O Compose recebe as chaves diretamente, sem interpolar o `$` em um arquivo de ambiente.
 
 ```bash
 python3 hml/asaas/operate.py apply /caminho/seguro/inventory-asaas.yml \
@@ -60,11 +66,30 @@ Depois de rotacionar uma credencial no Bitwarden, execute `apply` para aplicá-l
 
 O receptor `asaas-webhook:8080` fica na rede Docker privada `urbana-connect-hml-asaas_asaas_webhook_edge`. Para receber entregas reais após aprovação, conecte à rede um ingress TLS autorizado que encaminhe somente `POST /api/payments/asaas/webhook` ao receptor. Configure no Sandbox a URL HTTPS desse caminho, o mesmo token do webhook como `authToken` e o evento `PAYMENT_RECEIVED` para o Pix. Use um host dedicado ao callback. O receptor retorna 404 nos demais caminhos, inclusive nas interfaces do simulador e do briefing. A rota administrativa de prontidão responde apenas dentro do próprio receptor.
 
-### Painel da arquiteta
+### Painel da arquiteta e painel do operador
 
-O projeto Asaas publica o painel em `/painel` (operador) e `/painel/revisao` (arquiteta). A imagem `PAINEL_IMAGE` é publicada pelo workflow da aplicação como `ghcr.io/urbana-do-brasil/urbana-connect-painel:hml-<sha>`. O `ssh-deploy.py` resolve o digest e passa ao `operate.py`; o painel usa a rede do receptor e um alias `urbana-connect` para a API. O receptor encaminha apenas `/painel*`, `/assets/*`, `/api/operator/*` e `/api/briefing/architect/*`.
+O projeto Asaas publica o painel da arquiteta em `/painel/revisao` no receptor existente e o novo painel do operador pelo host HTTPS dedicado (`PANEL_HOST`, por padrão `painel.urbanadobrasil.com`) através do gateway interno e da sessão individual do Connect. A imagem `PAINEL_IMAGE` é publicada pelo workflow da aplicação como `ghcr.io/urbana-do-brasil/urbana-connect-painel:hml-<sha>`. O `ssh-deploy.py` resolve o digest e passa ao `operate.py`.
 
-O painel roda como UID 101; a imagem ajusta `/etc/nginx/conf.d` para o entrypoint. O `OPERATOR_PANEL_API_TOKEN` é digitado no painel do operador; o `BRIEFING_ARCHITECT_TOKEN` no painel de revisão. O `stack.env` define `SCHEDULING_BOOKING_URL` (pode ser fictício no ensaio) e `PANEL_POC_TOKEN`, um valor interno das rotas POC do nginx. O `ssh-deploy.py` versionado em `hml/asaas/ssh-deploy.py` deve ser instalado no destino como o comando forçado da chave de deploy, modo 700.
+O receptor encaminha apenas `/painel/revisao`, links profundos, `/assets/*` e `/api/briefing/architect/*`; `/api/operator/*` permanece 404 no host público e a entrada antiga exata `/painel` (GET/HEAD) redireciona temporariamente ao novo host. O gateway interno encaminha ao Connect somente a allowlist de rotas da sessão individual e nega qualquer outra rota, com exceção da revisão/estáticos. O painel roda como UID 101; a imagem ajusta `/etc/nginx/conf.d` para o entrypoint.
+
+O `BRIEFING_ARCHITECT_TOKEN` é digitado no painel de revisão. O operador autentica-se por sessão individual (cookie `__Host-urbana-operator`), sem token comum; `OPERATOR_PANEL_ENABLED=false`, `OPERATOR_PANEL_API_TOKEN` vazio e `HERMES_POC_ENABLED=false` na configuração da homologação. O `stack.env` define `SCHEDULING_BOOKING_URL` (pode ser fictício no ensaio) e `PANEL_POC_TOKEN`, um valor interno das rotas POC do nginx. O `ssh-deploy.py` versionado em `hml/asaas/ssh-deploy.py` deve ser instalado no destino como o comando forçado da chave de deploy, modo 700.
+
+### Painel do operador com sessão individual
+
+A interface nova do painel (Urbana Site) roda no serviço `operator-ui`, fixada
+por digest em `OPERATOR_UI_IMAGE`, na rede interna `asaas_delivery`. O
+`panel-gateway` encaminha apenas as páginas e `/api/panel/*` para
+`operator-ui:3000`, mantém revisão, links profundos, `/assets/*` e a API da
+arquiteta no painel legado e redireciona a entrada antiga `/painel` para
+`/login` no host do painel. O host público `app-hml` recebe `302` de `/painel`
+para o novo host e mantém `/api/operator/*` em `404`.
+
+A primeira conta CEO é criada pelo bootstrap restrito do Connect
+(`OPERATOR_IDENTITY_BOOTSTRAP_*`) em um `apply` temporário com overlay privado
+contendo o arquivo de senha somente leitura. Depois de confirmar a criação e o
+login, remova o overlay e o arquivo e reaplique a configuração padrão; o
+bootstrap volta a `false` e a conta permanece. O `stack.env` privado deve
+conter `PANEL_HOST=painel.urbanadobrasil.com` e `OPERATOR_UI_IMAGE` por digest. O roteiro e o ensaio da troca controlada, incluindo reversão e conciliação administrativa default-off, estão em `hml/operator-cutover/README.md`.
 
 Para o aceite do provedor, aplique com `hml_acceptance: false`, um modelo de teste com suporte às ferramentas do Hermes e uma chave de teste do OpenRouter, seguindo os pré-requisitos acima. Depois da publicação autorizada do ingress e do registro do webhook:
 

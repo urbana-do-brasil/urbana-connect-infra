@@ -18,10 +18,29 @@ IMAGE = "ghcr.io/urbana-do-brasil/urbana-connect"
 PANEL_IMAGE = "ghcr.io/urbana-do-brasil/urbana-connect-painel"
 HERMES_IMAGE = "ghcr.io/urbana-do-brasil/urbana-hermes-resume"
 HERMES_WORKFLOW = ".github/workflows/hermes-hml.yml"
+OPERATOR_UI_IMAGE_PATTERN = r"ghcr\.io/urbana-do-brasil/urbana-site@sha256:[0-9a-f]{64}"
 
 
 def run(*args, **kwargs):
     return subprocess.run(args, check=True, **kwargs)
+
+
+def read_operator_ui_image():
+    for line in (ROOT / "stack.env").read_text().splitlines():
+        line = line.strip()
+        if line.startswith("OPERATOR_UI_IMAGE="):
+            image = line.split("=", 1)[1].strip().strip("\"'")
+            if re.fullmatch(OPERATOR_UI_IMAGE_PATTERN, image):
+                return image
+            raise RuntimeError("OPERATOR_UI_IMAGE inválido no arquivo de ambiente.")
+    raise RuntimeError("OPERATOR_UI_IMAGE ausente no arquivo de ambiente.")
+
+
+def ensure_image_present(image, env):
+    present = subprocess.run(["docker", "image", "inspect", image], env=env,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if present.returncode != 0:
+        run("docker", "pull", image, env=env)
 
 
 def resolve_digest(repository, tag, env):
@@ -51,6 +70,7 @@ def deploy(action, revision, registry_user, registry_token):
                 "--password-stdin", input=registry_token, env=env, stdout=subprocess.DEVNULL)
             image = resolve_digest(IMAGE, f"hml-{revision}", env)
             panel_image = resolve_digest(PANEL_IMAGE, f"hml-{revision}", env)
+            operator_ui_image = read_operator_ui_image()
             if action == "check":
                 workflow = run("git", "ls-tree", "--name-only", revision, "--", HERMES_WORKFLOW,
                                cwd=ROOT / "application.git", env=env, capture_output=True, text=True)
@@ -62,7 +82,7 @@ def deploy(action, revision, registry_user, registry_token):
                 run(str(ROOT / "ansible-playbook"), "-i", str(ROOT / "inventory.yml"),
                     str(ROOT / "infra/hml/operate.yml"), "--syntax-check",
                     "-e", "hml_action=apply", env=env)
-                print(f"SSH, Ansible e GHCR verificados para {image} e {panel_image}.")
+                print(f"SSH, Ansible e GHCR verificados para {image}, {panel_image} e {operator_ui_image}.")
                 return
 
             archive = work / "profile.tar"
@@ -71,11 +91,13 @@ def deploy(action, revision, registry_user, registry_token):
             run("tar", "-xf", str(archive), "-C", temp)
             run("docker", "pull", image, env=env)
             run("docker", "pull", panel_image, env=env)
+            ensure_image_present(operator_ui_image, env)
             run(sys.executable, str(ROOT / "infra/hml/asaas/operate.py"),
                 "apply", str(ROOT / "inventory.yml"),
                 "--token-file", str(ROOT / "bitwarden.token"),
                 "--bws", str(ROOT / "bws"), "--ansible", str(ROOT / "ansible-playbook"),
                 "--openrouter", "--api-image", image, "--panel-image", panel_image,
+                "--operator-ui-image", operator_ui_image,
                 "--hermes-source", str(work / "integrations/hermes-agent"), env=env)
 
             with urlopen("http://127.0.0.1:18082/api/v1/readiness", timeout=10) as result:
@@ -83,9 +105,9 @@ def deploy(action, revision, registry_user, registry_token):
                     raise RuntimeError("A API de homologação não confirmou prontidão.")
             state = ROOT / "deployed-image"
             temporary_state = work / "deployed-image"
-            temporary_state.write_text(image + "\n" + panel_image + "\n")
+            temporary_state.write_text(image + "\n" + panel_image + "\n" + operator_ui_image + "\n")
             temporary_state.replace(state)
-            print(f"API pronta em {image}; painel pronto em {panel_image}.")
+            print(f"API pronta em {image}; painel legado pronto em {panel_image}; interface pronta em {operator_ui_image}.")
 
 
 def main():
