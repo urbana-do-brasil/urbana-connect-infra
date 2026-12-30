@@ -38,7 +38,12 @@ upstreams simulados.
   deixam de exigir `OPERATOR_PANEL_API_TOKEN`; o segredo antigo não é
   selecionado nem encaminhado ao Compose.
 - `hml/operator-cutover/FixtureApi.java` e `rehearse.py`: ensaio local
-  reproduzível com um upstream HTTP simulado (JDK local) e Caddy local.
+  reproduzível com um upstream HTTP simulado (JDK local), `operator-ui`
+  simulado separado e Caddy local. O contrato atual do gateway é exercitado:
+  `/painel` e `/painel/` no host do painel redirecionam com `302` para
+  `/login` (preservando consulta); `/login` responde `200` no `operator-ui`;
+  páginas e `/api/panel/*` vão ao `operator-ui`, que encaminha a allowlist ao
+  Connect simulado; `/api/operator/*` direto no host do painel continua `404`.
 
 ## Roteiro proposto para a janela autorizada
 
@@ -63,12 +68,16 @@ arquivo de ambiente da stack.
    forma validada. Confira `GET /painel` e `/painel/` exatos com `302` para o
    novo host (consulta preservada), `POST /painel` e outros caminhos em `404`,
    e revise `/painel/revisao`, links profundos, `/assets/*`, API/credencial da
-   arquiteta, arquivos, receptor Meta/Asaas e páginas da cliente.
+   arquiteta, arquivos, receptor Meta/Asaas e páginas da cliente. No host do
+   painel, confirme `GET`/`HEAD /painel` e `/painel/` com `302` para
+   `https://<PANEL_HOST>/login` (consulta preservada), `/login` com `200` no
+   `operator-ui` e `/api/operator/*` direto em `404`.
 4. **Conferir sessão nova**: pelo host HTTPS do painel, faça login de CEO e de
-   atendente, confirme cookie `__Host-urbana-operator` (Path `/`, Secure,
-   HttpOnly, SameSite Strict, sem Domain), consulta de sessão, fila, histórico
-   e bloqueio de origem/cookie inválidos. Confirme que atendente não administra
-   contas e que a CEO não assume conversa de outra pessoa.
+   atendente pelas rotas `/api/panel/*` da interface nova, confirme cookie
+   `__Host-urbana-operator` (Path `/`, Secure, HttpOnly, SameSite Strict, sem
+   Domain), consulta de sessão, fila, histórico e bloqueio de origem/cookie
+   inválidos. Confirme que atendente não administra contas e que a CEO não
+   assume conversa de outra pessoa.
 5. **Conciliar fila legada**: com o overlay `compose.reconcile.yaml` e
    `OPERATOR_LEGACY_RECONCILIATION_TOKEN` gerado só para a janela, chame o
    endpoint interno a partir da rede privada/loopback (nunca pelo gateway):
@@ -131,11 +140,15 @@ efêmero (redes internas, borda TLS local só em `127.0.0.1`, hosts `.test`):
   inicial sem dois escritores.
 - **Depois**: o mesmo conjunto de revisão/receptor continua funcionando no host
   público e no novo host; `/painel` e `/painel/` exatos redirecionam ao host
-  novo preservando consulta, enquanto `POST /painel`, `/painel/*` diferente de
-  revisão, `/api/operator/*` e demais rotas continuam `404`.
-- **Sessão individual**: login/logout de CEO e atendente no host novo, cookie
-  `__Host-` seguro, recusa de origem estrangeira/HTTP, sessão/cookie inválidos,
-  separação de perfil e posse (CEO respeita posse da atendente).
+  novo preservando consulta, e no host novo `/painel`/`/painel/` respondem
+  `302` com `Location` para `/login`, onde o `operator-ui` separado responde
+  `200`; `POST /painel`, `/painel/*` diferente de revisão, `/api/operator/*`
+  direto e demais rotas continuam `404`, enquanto `/api/panel/*` é atendido
+  pelo `operator-ui` simulado.
+- **Sessão individual**: login/logout de CEO e atendente pelas rotas
+  `/api/panel/*` no host novo, cookie `__Host-` seguro, recusa de origem
+  estrangeira/HTTP, sessão/cookie inválidos, separação de perfil e posse (CEO
+  respeita posse da atendente).
 - **Bloqueios e conciliação**: token comum rejeitado no host novo e na API
   interna; simulação Hermes desligada; endpoint administrativo nunca exposto
   pelo gateway e default-off; overlay com token próprio faz a liberação
@@ -179,6 +192,14 @@ Execução de 24/12/2026 no worktree da I04, sem dados pessoais nem segredos:
   `.local/execucao-urbana-v1/evidencias-i04/` (`ensaio-cutover.log`,
   `ensaio-resultado.json`, `ensaio-panel-hml.log`, `ensaio-site-recovery.log`,
   `ensaio-site-preview.log`, `test-finance.log`).
+
+Reexecução de 30/12/2026 no contrato atual do gateway e com `operator-ui`
+separado, usando ambiente isolado no shell (variáveis fictícias
+`URBANA_FINANCE_TOKEN`, `HERMES_CHANNEL_ENABLED=false` e
+`HERMES_POC_ENABLED=true` não contaminam o Compose): **124 verificações
+PASS**, código `0`, incluindo `Location` de `/painel`/`/painel/`, login `200`
+em `/login`, bloqueio de `/api/operator/*` direto e ausência de vazamento das
+variáveis na saída. O relatório e o log desta execução ficam em `qa/canal/`.
 
 ## Limites e pré-requisitos operacionais ainda pendentes
 

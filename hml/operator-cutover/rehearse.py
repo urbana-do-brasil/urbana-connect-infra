@@ -8,6 +8,7 @@ credenciais reais e nao imprime tokens, cookies ou dados pessoais.
 """
 
 import argparse
+import atexit
 import hashlib
 import http.client
 import json
@@ -20,7 +21,7 @@ import ssl
 import subprocess
 from datetime import datetime, timezone
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from time import monotonic, sleep
 from uuid import uuid4
 
@@ -69,8 +70,18 @@ class Checks:
 CHECKS = Checks()
 
 
+_PROCESS_HOME = mkdtemp(prefix="urbana-cutover-process-")
+atexit.register(shutil.rmtree, _PROCESS_HOME, ignore_errors=True)
+PROCESS_ENV = {
+    "PATH": os.environ.get("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+    "HOME": _PROCESS_HOME,
+    "DOCKER_CONFIG": _PROCESS_HOME,
+    "DOCKER_CLI_HINTS": "false",
+}
+
+
 def run(command, *, check=True, input=None):
-    result = subprocess.run(command, capture_output=True, text=True, input=input)
+    result = subprocess.run(command, capture_output=True, text=True, input=input, env=PROCESS_ENV)
     if check and result.returncode:
         detail = (result.stderr or result.stdout).strip()
         raise RuntimeError(f"Falhou: {' '.join(command[:4])}...: {detail[:400]}")
@@ -82,7 +93,7 @@ def docker(*args, **kwargs):
 
 
 def docker_capture(*args):
-    return subprocess.run(["docker", *args], capture_output=True, text=True)
+    return subprocess.run(["docker", *args], capture_output=True, text=True, env=PROCESS_ENV)
 
 
 def compose(project, files, env_file, *args, workdir=None, check=True):
@@ -167,6 +178,7 @@ def synthetic_stack_env(panel_host=None):
         "HERMES_IMAGE": "hermes@sha256:" + "4" * 64,
         "PROXY_IMAGE": "squid@sha256:" + "5" * 64,
         "ASAAS_WEBHOOK_IMAGE": "caddy@sha256:" + "6" * 64,
+        "OPERATOR_UI_IMAGE": "urbana-site@sha256:" + "7" * 64,
         "HML_API_PORT": "18081",
         "HML_ORIGIN": "https://app-hml.urbanadobrasil.com",
         "HERMES_API_SERVER_KEY": "fixture",
@@ -201,7 +213,9 @@ def validate_compose(workspace):
         "OPERATOR_IDENTITY_ORIGIN": f"https://{PANEL_HOST_TEST}",
         "OPERATOR_PANEL_BASE_URL": f"https://{PANEL_HOST_TEST}",
         "OPERATOR_PANEL_ENABLED": "false",
+        "HERMES_CHANNEL_ENABLED": "true",
         "HERMES_POC_ENABLED": "false",
+        "PAYMENTS_POC_API_ENABLED": "false",
         "OPERATOR_LEGACY_RECONCILIATION_ENABLED": "false",
     }
     for key, value in expected.items():
@@ -253,7 +267,7 @@ def validate_compose(workspace):
         "--project-directory", str(REPO / "hml"), "--env-file", str(missing_env),
         "--file", str(CONNECT_COMPOSE), "--file", str(ASAAS_COMPOSE),
         "--file", str(RECONCILE_COMPOSE), "config", "--quiet",
-    ], capture_output=True, text=True)
+    ], capture_output=True, text=True, env=PROCESS_ENV)
     if result.returncode == 0:
         raise RuntimeError("Overlay de conciliacao aceitou configuracao sem token proprio.")
     CHECKS.ok("Compose da janela: conciliacao default-off, overlay exige token proprio")
@@ -364,9 +378,10 @@ def expect_https(port, host, method, path, expected_status, ca_file, *, headers=
     if forbid_set_cookie and set_cookies:
         raise RuntimeError(f"{label}: resposta inesperada com Set-Cookie.")
     if forbid_fixture_hits is not None:
-        hit = response_headers.get("x-fixture-hit")
-        if hit is not None and hit in forbid_fixture_hits:
-            raise RuntimeError(f"{label}: requisicao bloqueada alcancou upstream simulado.")
+        for header_name in ("x-fixture-hit", "x-operator-ui-hit"):
+            hit = response_headers.get(header_name)
+            if hit is not None and hit in forbid_fixture_hits:
+                raise RuntimeError(f"{label}: requisicao bloqueada alcancou upstream simulado.")
     CHECKS.ok(label)
     return status, response_headers, set_cookies, payload
 
@@ -539,20 +554,20 @@ def write_fixture_caddyfiles(workspace, architect_token):
 		}}
 		respond @health "ok" 200
 		@panel_cookie_leak {{
-			method GET
-			path /painel /painel/ /painel/revisao /painel/revisao/* /assets/*
+			method GET HEAD
+			path /painel/revisao /painel/revisao/* /assets/*
 			header Cookie "*"
 		}}
 		respond @panel_cookie_leak "cookie_leak" 418
 		@panel_auth_leak {{
-			method GET
-			path /painel /painel/ /painel/revisao /painel/revisao/* /assets/*
+			method GET HEAD
+			path /painel/revisao /painel/revisao/* /assets/*
 			header Authorization "*"
 		}}
 		respond @panel_auth_leak "auth_leak" 418
 		@panel_ok {{
-			method GET
-			path /painel /painel/ /painel/revisao /painel/revisao/* /assets/*
+			method GET HEAD
+			path /painel/revisao /painel/revisao/* /assets/*
 		}}
 		header @panel_ok Cache-Control "no-store"
 		respond @panel_ok "panel_reached uri={{http.request.uri}}" 200
@@ -588,6 +603,74 @@ def write_fixture_caddyfiles(workspace, architect_token):
 		respond "panel-unexpected" 418
 	}}
 }}
+""", encoding="utf-8")
+    (caddy / "operator-ui-fixture.Caddyfile").write_text("""\
+{
+	admin off
+	auto_https off
+}
+
+(to_connect) {
+	rewrite * /api/operator{uri}
+	reverse_proxy api:8081 {
+		header_up Host urbana-connect
+		header_up X-Forwarded-Proto https
+		header_up -Authorization
+		header_up -Proxy-Authorization
+		header_down -Server
+	}
+}
+
+:3000 {
+	header X-Operator-UI-Hit "operator-ui"
+	header -Server
+	@pages {
+		method GET HEAD
+		path / /login /primeiro-acesso /atendimento /equipe /senha /painel/decors /_next/static/* /urbana/* /favicon.ico /icon.png /apple-icon.png
+	}
+	handle @pages {
+		header Cache-Control "private, no-store"
+		respond "operator_ui_page uri={http.request.uri}" 200
+	}
+	handle_path /api/panel/* {
+		@api_session {
+			method GET HEAD POST DELETE
+			path /session
+		}
+		handle @api_session {
+			import to_connect
+		}
+		@api_read {
+			method GET HEAD
+			path_regexp ^/(accounts|accounts/[A-Za-z0-9._:-]{1,160}|conversations|conversations/[A-Za-z0-9._:-]{1,160})$
+		}
+		handle @api_read {
+			import to_connect
+		}
+		@api_write {
+			method POST
+			path_regexp ^/(session/activity|session/password|session/first-access|accounts|accounts/[A-Za-z0-9._:-]{1,160}/(access-reset|deactivate|reactivate)|conversations/[A-Za-z0-9._:-]{1,160}/(assume|messages|messages/reconcile|ownership/urba|release))$
+		}
+		handle @api_write {
+			import to_connect
+		}
+		respond `{"error":"not_found"}` 404
+	}
+	handle_errors {
+		@unavailable expression {http.error.status_code} >= 500
+		handle @unavailable {
+			header Content-Type "application/json; charset=utf-8"
+			header Cache-Control "private, no-store"
+			respond `{"error":"operator_unavailable"}` 503
+		}
+		handle {
+			header Content-Type "application/json; charset=utf-8"
+			header Cache-Control "private, no-store"
+			respond `{"error":"operator_unavailable"}` 503
+		}
+	}
+	respond `{"error":"not_found"}` 404
+}
 """, encoding="utf-8")
     (caddy / "legacy-panel.Caddyfile").write_text("""\
 {
@@ -771,6 +854,10 @@ class Rehearsal:
             f"type=bind,src={workspace / 'caddy' / 'legacy-panel.Caddyfile'},dst=/etc/caddy/Caddyfile,readonly",
         )
         self.create_caddy_service(
+            "operator-ui", self.caddy_ref, self.delivery, ["operator-ui"],
+            f"type=bind,src={workspace / 'caddy' / 'operator-ui-fixture.Caddyfile'},dst=/etc/caddy/Caddyfile,readonly",
+        )
+        self.create_caddy_service(
             "site", self.caddy_ref, self.front, ["site-public"],
             f"type=bind,src={workspace / 'caddy' / 'site-fixture.Caddyfile'},dst=/etc/caddy/Caddyfile,readonly",
         )
@@ -792,7 +879,7 @@ class Rehearsal:
             env_file=env_file, publish="127.0.0.1::443",
         )
         self.connect_network("edge", self.edge_network, alias=None)
-        for service in ("api", "panel", "legacy-panel", "site", "gateway", "receiver", "edge"):
+        for service in ("api", "panel", "legacy-panel", "operator-ui", "site", "gateway", "receiver", "edge"):
             docker("start", self.names[service])
         self.port = self.wait_edge_port()
         self.certificate = self.wait_root_certificate(workspace)
@@ -821,7 +908,7 @@ class Rehearsal:
             result = subprocess.run(
                 ["docker", "exec", self.name("edge"), "cat",
                  "/data/caddy/pki/authorities/local/root.crt"],
-                capture_output=True,
+                capture_output=True, env=PROCESS_ENV,
             )
             if result.returncode == 0 and result.stdout:
                 certificate.write_bytes(result.stdout)
@@ -931,11 +1018,12 @@ class Rehearsal:
         if origin is not None:
             headers["Origin"] = origin
         status, response_headers, set_cookies, payload = expect_https(
-            self.port, PANEL_HOST_TEST, "POST", "/api/operator/session", 200 if origin ==
+            self.port, PANEL_HOST_TEST, "POST", "/api/panel/session", 200 if origin ==
             f"https://{PANEL_HOST_TEST}" else 403, self.certificate,
             headers=headers, body=body.encode("utf-8"),
             body_contains=['"role"'] if origin == f"https://{PANEL_HOST_TEST}" else ['"origin_not_allowed"'],
             forbid_set_cookie=origin != f"https://{PANEL_HOST_TEST}",
+            required_headers={"x-operator-ui-hit": "operator-ui"},
             label=label,
         )
         if origin != f"https://{PANEL_HOST_TEST}":
@@ -958,7 +1046,7 @@ class Rehearsal:
     def assert_safety_gate(self, expected_old_painel, label, *, expect_failure=False):
         failures = []
         checks = [
-            ("panel_public_shell", PANEL_HOST_TEST, "GET", "/painel", 200, None),
+            ("operator_ui_login", PANEL_HOST_TEST, "GET", "/login", 200, None),
             ("review", APP_HOST_TEST, "GET", "/painel/revisao", 200, None),
             ("deep_link", APP_HOST_TEST, "GET", "/painel/revisao/briefing-1/arquivos?x=1", 200, None),
             ("assets", APP_HOST_TEST, "GET", "/assets/app.js", 200, None),
@@ -970,18 +1058,20 @@ class Rehearsal:
             ("asaas_webhook", APP_HOST_TEST, "POST", "/api/payments/asaas/webhook", 200, None),
             ("client_page", APP_HOST_TEST, "GET", "/pagamento/dados-fiscais/sintetico", 200, None),
             ("old_operator_closed", APP_HOST_TEST, "GET", "/api/operator/conversations", 404, None),
-            ("legacy_token_rejected", PANEL_HOST_TEST, "GET", "/api/operator/conversations", 401,
+            ("direct_operator_blocked", PANEL_HOST_TEST, "GET", "/api/operator/conversations", 404,
              {"Authorization": f"Bearer {self.legacy_token}"}),
-            ("session_without_cookie", PANEL_HOST_TEST, "GET", "/api/operator/session", 401, None),
-            ("wrong_origin_login", PANEL_HOST_TEST, "POST", "/api/operator/session", 403,
+            ("legacy_token_rejected", PANEL_HOST_TEST, "GET", "/api/panel/conversations", 401,
+             {"Authorization": f"Bearer {self.legacy_token}"}),
+            ("session_without_cookie", PANEL_HOST_TEST, "GET", "/api/panel/session", 401, None),
+            ("wrong_origin_login", PANEL_HOST_TEST, "POST", "/api/panel/session", 403,
              {"Origin": "https://outro.urbana.test", "Content-Type": "application/json"}),
-            ("gateway_wrong_host", INTRUDER_HOST_TEST, "GET", "/api/operator/session", 404, None),
+            ("gateway_wrong_host", INTRUDER_HOST_TEST, "GET", "/api/panel/session", 404, None),
             ("admin_not_public", PANEL_HOST_TEST, "POST", RECONCILE_PATH, 404,
              {"Authorization": f"Bearer {self.reconcile_token}"}),
         ]
         for name, host, method, path, expected, headers in checks:
             try:
-                body = LOGIN_BODY.encode("utf-8") if method == "POST" and path == "/api/operator/session" else None
+                body = LOGIN_BODY.encode("utf-8") if method == "POST" and path == "/api/panel/session" else None
                 status, _, _, _ = https_request(
                     self.port, host, method, path, self.certificate,
                     headers=headers, body=body,
@@ -990,6 +1080,14 @@ class Rehearsal:
                     failures.append(f"{name}:HTTP{status}")
             except (OSError, ssl.SSLError, http.client.HTTPException) as error:
                 failures.append(f"{name}:{type(error).__name__}")
+        try:
+            status, headers, _, _ = https_request(
+                self.port, PANEL_HOST_TEST, "GET", "/painel", self.certificate
+            )
+            if status != 302 or headers.get("location") != f"https://{PANEL_HOST_TEST}/login?":
+                failures.append(f"panel_legacy_entry:HTTP{status}")
+        except (OSError, ssl.SSLError, http.client.HTTPException) as error:
+            failures.append(f"panel_legacy_entry:{type(error).__name__}")
         try:
             if expected_old_painel == "redirect":
                 status, headers, _, _ = https_request(
@@ -1130,37 +1228,60 @@ class Rehearsal:
         self.reload_edge(workspace, edge_wrapper(True))
         self.restart_api()
         self.wait_gateway()
-        wait_for_http(self.port, PANEL_HOST_TEST, "/painel", self.certificate)
+        wait_for_http(self.port, PANEL_HOST_TEST, "/login", self.certificate)
 
-        # Painel novo: estaticos, revisao, links profundos, recursos e API da arquiteta.
+        # Entrada legada /painel no host novo redireciona ao login do operator-ui.
+        for method, path, expected_location in (
+            ("GET", "/painel", f"https://{PANEL_HOST_TEST}/login?"),
+            ("HEAD", "/painel", f"https://{PANEL_HOST_TEST}/login?"),
+            ("GET", "/painel/", f"https://{PANEL_HOST_TEST}/login?"),
+            ("GET", "/painel?origem=legado", f"https://{PANEL_HOST_TEST}/login?origem=legado"),
+        ):
+            expect_https(
+                self.port, PANEL_HOST_TEST, method, path, 302, self.certificate,
+                headers={"Cookie": "sintetico=1", "Authorization": "Bearer sintetico"},
+                required_headers={**panel_headers(), "strict-transport-security": "max-age="},
+                location=expected_location, forbid_set_cookie=True,
+                forbid_fixture_hits={"api", "panel", "site", "operator-ui"},
+                label=f"depois: {method} painel{path} -> 302 Location {expected_location}",
+            )
         expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/painel", 200, self.certificate,
-            headers={"Cookie": "sintetico=1", "Authorization": "Bearer sintetico"},
-            body_contains=["panel_reached uri=/painel"],
-            required_headers={**panel_headers(), "strict-transport-security": "max-age="},
-            label="depois: /painel novo preservado com cabecalhos privados",
+            self.port, PANEL_HOST_TEST, "GET", "/login", 200, self.certificate,
+            body_contains=["operator_ui_page uri=/login"],
+            required_headers={**panel_headers(), "x-operator-ui-hit": "operator-ui",
+                              "strict-transport-security": "max-age="},
+            forbid_fixture_hits={"api", "panel", "site"},
+            label="depois: GET painel/login -> 200 no operator-ui separado",
         )
-        status, _, _, body = expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/painel", 200, self.certificate,
-            headers={"Cookie": "sintetico=1", "Authorization": "Bearer sintetico"},
-            body_absent=["cookie_leak", "auth_leak"],
-            label="depois: cookie/credencial nao vazam ao painel estatico",
-        )
-        expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/painel/revisao?briefingId=sintetico", 200,
-            self.certificate, body_contains=["panel_reached"],
-            label="depois: revisao no host novo preservada",
-        )
-        expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/painel/revisao/abc/deep-link", 200,
-            self.certificate, body_contains=["panel_reached"],
-            label="depois: link profundo no host novo preservado",
-        )
-        expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/assets/app.js", 200, self.certificate,
-            body_contains=["panel_reached"],
-            label="depois: recurso estatico no host novo preservado",
-        )
+        for method, path in (
+            ("GET", "/api/operator/session"),
+            ("POST", "/api/operator/session"),
+            ("GET", "/api/operator/conversations"),
+        ):
+            expect_https(
+                self.port, PANEL_HOST_TEST, method, path, 404, self.certificate,
+                headers={"Cookie": "__Host-urbana-operator=sintetico",
+                         "Origin": f"https://{PANEL_HOST_TEST}",
+                         "Content-Type": "application/json"},
+                body=LOGIN_BODY.encode("utf-8") if method == "POST" else None,
+                body_contains=['"error":"not_found"'],
+                forbid_fixture_hits={"api", "panel", "site", "operator-ui"},
+                label=f"depois: {method} painel{path} -> 404 direto bloqueado no gateway",
+            )
+
+        # Painel legado preservado no host novo: revisao, links, assets e API da arquiteta.
+        for path, marker in (
+            ("/painel/revisao?briefingId=sintetico", "panel_reached"),
+            ("/painel/revisao/abc/deep-link", "panel_reached"),
+            ("/assets/app.js", "panel_reached"),
+        ):
+            expect_https(
+                self.port, PANEL_HOST_TEST, "GET", path, 200, self.certificate,
+                headers={"Cookie": "sintetico=1", "Authorization": "Bearer sintetico",
+                         "Origin": "https://origem-estrangeira.urbana.test"},
+                body_contains=[marker], body_absent=["cookie_leak", "auth_leak"],
+                label=f"depois: painel{path} -> revisao preservada sem cookie/auth",
+            )
         expect_https(
             self.port, PANEL_HOST_TEST, "GET", "/api/briefing/architect/queue", 200,
             self.certificate,
@@ -1219,7 +1340,7 @@ class Rehearsal:
         if before["legacyWrites"] != 1:
             raise RuntimeError("Escrita legada deveria permanecer suspensa.")
         expect_https(
-            self.port, APP_HOST_TEST, "POST", "/api/operator/conversations/poc%3Alegado-sem-dono/messages",
+            self.port, APP_HOST_TEST, "POST", "/api/panel/conversations/poc%3Alegado-sem-dono/messages",
             404, self.certificate,
             headers={"Authorization": f"Bearer {self.legacy_token}",
                      "Content-Type": "application/json"},
@@ -1227,9 +1348,9 @@ class Rehearsal:
             label="depois: escrita legada via app-hml bloqueada",
         )
         for method, path in (
-            ("GET", "/api/operator/conversations"),
-            ("POST", "/api/operator/conversations/poc%3Alegado-sem-dono/messages"),
-            ("GET", "/api/operator/accounts"),
+            ("GET", "/api/panel/conversations"),
+            ("POST", "/api/panel/conversations/poc%3Alegado-sem-dono/messages"),
+            ("GET", "/api/panel/accounts"),
         ):
             expect_https(
                 self.port, PANEL_HOST_TEST, method, path, 401, self.certificate,
@@ -1283,32 +1404,32 @@ class Rehearsal:
         ceo_cookie, _, _ = self.login(LOGIN_BODY, f"https://{PANEL_HOST_TEST}",
                                       label="depois: login CEO no host novo com cookie __Host-")
         expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/api/operator/session", 200, self.certificate,
+            self.port, PANEL_HOST_TEST, "GET", "/api/panel/session", 200, self.certificate,
             headers={"Cookie": ceo_cookie},
             body_contains=['"role":"CEO"'],
             required_headers={"cache-control": "no-store"},
             label="depois: sessao CEO consultada",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/api/operator/session", 401, self.certificate,
+            self.port, PANEL_HOST_TEST, "GET", "/api/panel/session", 401, self.certificate,
             body_contains=['"session_required"'],
             label="depois: sessao ausente recusada",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/api/operator/session", 401, self.certificate,
+            self.port, PANEL_HOST_TEST, "GET", "/api/panel/session", 401, self.certificate,
             headers={"Cookie": "__Host-urbana-operator=valor-sintetico-invalido"},
             body_contains=['"session_required"'],
             label="depois: cookie invalido recusado",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/api/operator/conversations", 200,
+            self.port, PANEL_HOST_TEST, "GET", "/api/panel/conversations", 200,
             self.certificate, headers={"Cookie": ceo_cookie},
             body_contains=['"status":"ASSUMED"', '"responsible":null'],
             label="depois: registro legado sem autor aparece ASSUMED sem responsavel",
         )
         expect_https(
             self.port, PANEL_HOST_TEST, "POST",
-            "/api/operator/conversations/poc%3Alegado-sem-dono/assume", 409, self.certificate,
+            "/api/panel/conversations/poc%3Alegado-sem-dono/assume", 409, self.certificate,
             headers={"Cookie": ceo_cookie, "Origin": f"https://{PANEL_HOST_TEST}"},
             body_contains=['"ALREADY_ASSUMED"'],
             label="depois: registro legado sem autor bloqueia tomada antes da conciliacao",
@@ -1318,13 +1439,13 @@ class Rehearsal:
             label="depois: login atendente no host novo",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/api/operator/session", 200, self.certificate,
+            self.port, PANEL_HOST_TEST, "GET", "/api/panel/session", 200, self.certificate,
             headers={"Cookie": attendant_cookie},
             body_contains=['"role":"ATTENDANT"'],
             label="depois: sessao atendente consultada",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/api/operator/accounts", 403, self.certificate,
+            self.port, PANEL_HOST_TEST, "GET", "/api/panel/accounts", 403, self.certificate,
             headers={"Cookie": attendant_cookie},
             body_contains=['"forbidden"'],
             label="depois: atendente nao administra contas",
@@ -1334,13 +1455,13 @@ class Rehearsal:
             label="depois: segundo login sintetico para testar saida",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "DELETE", "/api/operator/session", 403, self.certificate,
+            self.port, PANEL_HOST_TEST, "DELETE", "/api/panel/session", 403, self.certificate,
             headers={"Origin": "https://outro.urbana.test", "Cookie": throwaway_cookie},
             body_contains=['"origin_not_allowed"'],
             label="depois: saida com Origin estrangeiro recusada",
         )
         status, _, set_cookies, _ = expect_https(
-            self.port, PANEL_HOST_TEST, "DELETE", "/api/operator/session", 204, self.certificate,
+            self.port, PANEL_HOST_TEST, "DELETE", "/api/panel/session", 204, self.certificate,
             headers={"Origin": f"https://{PANEL_HOST_TEST}", "Cookie": throwaway_cookie},
             label="depois: saida com Origin e cookie encerra sessao",
         )
@@ -1351,7 +1472,7 @@ class Rehearsal:
             raise RuntimeError("Saida deveria apagar o cookie __Host- com atributos seguros.")
         CHECKS.ok("depois: saida apaga cookie __Host- com Max-Age=0 e atributos seguros")
         expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/api/operator/session", 401, self.certificate,
+            self.port, PANEL_HOST_TEST, "GET", "/api/panel/session", 401, self.certificate,
             headers={"Cookie": throwaway_cookie},
             body_contains=['"session_required"'],
             label="depois: cookie encerrado recusado",
@@ -1414,40 +1535,40 @@ class Rehearsal:
         CHECKS.ok("janela: conciliacao repetida e idempotente (0/0/0, sem auditoria duplicada)")
 
         expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/api/operator/conversations", 200,
+            self.port, PANEL_HOST_TEST, "GET", "/api/panel/conversations", 200,
             self.certificate, headers={"Cookie": ceo_cookie},
             body_contains=['"waitingCount":1', '"status":"WAITING"', '"responsible":null'],
             label="janela: fila mostra conversa WAITING sem responsavel",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/api/operator/conversations/poc%3Alegado-sem-dono",
+            self.port, PANEL_HOST_TEST, "GET", "/api/panel/conversations/poc%3Alegado-sem-dono",
             200, self.certificate, headers={"Cookie": ceo_cookie},
             body_contains=[HISTORY_TEXT, '"mode":"HUMAN"', '"version":5'],
             label="janela: historico e modo humano preservados apos conciliacao",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "POST", "/api/operator/conversations/poc%3Alegado-sem-dono/assume",
+            self.port, PANEL_HOST_TEST, "POST", "/api/panel/conversations/poc%3Alegado-sem-dono/assume",
             200, self.certificate,
             headers={"Cookie": attendant_cookie, "Origin": f"https://{PANEL_HOST_TEST}"},
             body_contains=['"status":"ASSUMED"', '"duplicate":false'],
             label="janela: atendente assume conversa reconciliada",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "POST", "/api/operator/conversations/poc%3Alegado-sem-dono/assume",
+            self.port, PANEL_HOST_TEST, "POST", "/api/panel/conversations/poc%3Alegado-sem-dono/assume",
             200, self.certificate,
             headers={"Cookie": attendant_cookie, "Origin": f"https://{PANEL_HOST_TEST}"},
             body_contains=['"duplicate":true'],
             label="janela: repetir tomada pela mesma pessoa e idempotente",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "POST", "/api/operator/conversations/poc%3Alegado-sem-dono/assume",
+            self.port, PANEL_HOST_TEST, "POST", "/api/panel/conversations/poc%3Alegado-sem-dono/assume",
             409, self.certificate,
             headers={"Cookie": ceo_cookie, "Origin": f"https://{PANEL_HOST_TEST}"},
             body_contains=['"ALREADY_ASSUMED"'],
             label="janela: CEO respeita a posse da atendente",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "POST", "/api/operator/conversations/poc%3Alegado-sem-dono/messages",
+            self.port, PANEL_HOST_TEST, "POST", "/api/panel/conversations/poc%3Alegado-sem-dono/messages",
             400, self.certificate,
             headers={"Cookie": attendant_cookie, "Origin": f"https://{PANEL_HOST_TEST}",
                      "Content-Type": "application/json"},
@@ -1456,7 +1577,7 @@ class Rehearsal:
             label="janela: envio exige Idempotency-Key",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "POST", "/api/operator/conversations/poc%3Alegado-sem-dono/messages",
+            self.port, PANEL_HOST_TEST, "POST", "/api/panel/conversations/poc%3Alegado-sem-dono/messages",
             403, self.certificate,
             headers={"Cookie": attendant_cookie, "Origin": "https://outro.urbana.test",
                      "Idempotency-Key": "idem-ensaio-1", "Content-Type": "application/json"},
@@ -1471,7 +1592,7 @@ class Rehearsal:
         }
         status, _, _, send_body = expect_https(
             self.port, PANEL_HOST_TEST, "POST",
-            "/api/operator/conversations/poc%3Alegado-sem-dono/messages", 200,
+            "/api/panel/conversations/poc%3Alegado-sem-dono/messages", 200,
             self.certificate, headers=send_headers,
             body=b'{"text":"resposta-sintetica-do-ensaio"}',
             body_contains=['"status":"SENT"', '"duplicate":false', MESSAGE_TEXT],
@@ -1488,7 +1609,7 @@ class Rehearsal:
         CHECKS.ok("janela: autoria vem da sessao e ignora X-Operator-Id forjado")
         status, _, _, duplicate_body = expect_https(
             self.port, PANEL_HOST_TEST, "POST",
-            "/api/operator/conversations/poc%3Alegado-sem-dono/messages", 200,
+            "/api/panel/conversations/poc%3Alegado-sem-dono/messages", 200,
             self.certificate, headers=send_headers,
             body=b'{"text":"resposta-sintetica-do-ensaio"}',
             body_contains=['"duplicate":true', MESSAGE_TEXT],
@@ -1501,14 +1622,14 @@ class Rehearsal:
             raise RuntimeError("Repeticao idempotente reenviou ou duplicou historico.")
         expect_https(
             self.port, PANEL_HOST_TEST, "POST",
-            "/api/operator/conversations/poc%3Alegado-sem-dono/messages", 409,
+            "/api/panel/conversations/poc%3Alegado-sem-dono/messages", 409,
             self.certificate, headers=send_headers,
             body=b'{"text":"conteudo-divergente"}',
             body_contains=['"IDEMPOTENCY_CONFLICT"'],
             label="janela: mesma chave com conteudo divergente gera conflito",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "POST", "/api/operator/accounts", 201, self.certificate,
+            self.port, PANEL_HOST_TEST, "POST", "/api/panel/accounts", 201, self.certificate,
             headers={"Cookie": ceo_cookie, "Origin": f"https://{PANEL_HOST_TEST}",
                      "Content-Type": "application/json"},
             body=json.dumps({"name": "Atendente Reforco", "email": CREATED_ACCOUNT_EMAIL,
@@ -1517,7 +1638,7 @@ class Rehearsal:
             label="janela: CEO cria atendente adicional pela sessao",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/api/operator/accounts", 200, self.certificate,
+            self.port, PANEL_HOST_TEST, "GET", "/api/panel/accounts", 200, self.certificate,
             headers={"Cookie": ceo_cookie},
             body_contains=[CREATED_ACCOUNT_EMAIL, "ceo@urbana.test"],
             label="janela: lista de contas contem CEO, atendente e conta nova",
@@ -1567,25 +1688,34 @@ class Rehearsal:
         )
         self.assert_review_routes(label="reversao")
         expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/painel", 200, self.certificate,
-            body_contains=["panel_reached"],
-            required_headers=panel_headers(),
-            label="reversao: painel novo continua protegido pelo gateway",
+            self.port, PANEL_HOST_TEST, "GET", "/painel", 302, self.certificate,
+            required_headers={**panel_headers(),
+                              "strict-transport-security": "max-age="},
+            location=f"https://{PANEL_HOST_TEST}/login?",
+            forbid_fixture_hits={"api", "panel", "site", "operator-ui"},
+            label="reversao: /painel no host novo continua redirecionando ao login",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/api/operator/session", 200, self.certificate,
+            self.port, PANEL_HOST_TEST, "GET", "/login", 200, self.certificate,
+            required_headers={**panel_headers(), "x-operator-ui-hit": "operator-ui"},
+            body_contains=["operator_ui_page uri=/login"],
+            forbid_fixture_hits={"api", "panel", "site"},
+            label="reversao: login 200 no operator-ui separado continua disponivel",
+        )
+        expect_https(
+            self.port, PANEL_HOST_TEST, "GET", "/api/panel/session", 200, self.certificate,
             headers={"Cookie": self.ceo_cookie},
             body_contains=['"role":"CEO"'],
             label="reversao: sessao nova preservada apos reinicio da API",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/api/operator/accounts", 200, self.certificate,
+            self.port, PANEL_HOST_TEST, "GET", "/api/panel/accounts", 200, self.certificate,
             headers={"Cookie": self.ceo_cookie},
             body_contains=[CREATED_ACCOUNT_EMAIL],
             label="reversao: conta nova preservada sem perda",
         )
         expect_https(
-            self.port, PANEL_HOST_TEST, "GET", "/api/operator/conversations/poc%3Alegado-sem-dono",
+            self.port, PANEL_HOST_TEST, "GET", "/api/panel/conversations/poc%3Alegado-sem-dono",
             200, self.certificate, headers={"Cookie": self.ceo_cookie},
             body_contains=[HISTORY_TEXT, MESSAGE_TEXT, '"mode":"HUMAN"', '"version":5'],
             label="reversao: historico, mensagem nova e modo humano preservados",
@@ -1599,7 +1729,7 @@ class Rehearsal:
         CHECKS.ok("reversao: contadores preservados sem reenvio")
         expect_https(
             self.port, PANEL_HOST_TEST, "POST",
-            "/api/operator/conversations/poc%3Alegado-sem-dono/messages", 200,
+            "/api/panel/conversations/poc%3Alegado-sem-dono/messages", 200,
             self.certificate,
             headers={"Cookie": self.attendant_cookie,
                      "Origin": f"https://{PANEL_HOST_TEST}",
@@ -1621,7 +1751,7 @@ class Rehearsal:
             for network in reversed(self.networks):
                 docker("network", "rm", network, check=False)
             return
-        for service in ("edge", "gateway", "receiver", "api", "panel", "legacy-panel", "site"):
+        for service in ("edge", "gateway", "receiver", "api", "panel", "legacy-panel", "operator-ui", "site"):
             name = self.names.get(service)
             if name:
                 docker("rm", "-f", "-v", name, check=False)

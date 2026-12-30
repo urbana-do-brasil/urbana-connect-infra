@@ -1,8 +1,8 @@
 # Host do painel em homologação
 
 A entrega prepara a configuração versionada do host HTTPS do painel e do
-gateway interno que encaminha somente as operações permitidas ao Connect de
-homologação. Nenhuma alteração foi feita em DNS, VPS, Caddy persistente,
+gateway interno que encaminha somente as rotas permitidas entre o painel
+legado, a interface nova e o Connect de homologação. Nenhuma alteração foi feita em DNS, VPS, Caddy persistente,
 proxy compartilhado ou serviços reais. O ensaio local usa Docker, hosts
 `.test`, CA interna do Caddy e upstreams simulados.
 
@@ -16,28 +16,37 @@ proxy compartilhado ou serviços reais. O ensaio local usa Docker, hosts
   estiver fora, responde `502` explícito em JSON, sem destino alternativo.
 - `hml/asaas/Caddyfile.panel-gateway`: gateway interno do projeto de
   homologação. Verifica que o cabeçalho `Host` é exatamente `PANEL_HOST` e
-  aplica a lista permitida de rotas:
-  - estáticos do painel (`GET`/`HEAD` `/painel`, `/painel/`, `/painel/*`,
-    `/assets/*`) para `panel:8080`, removendo `Cookie`, `Authorization`,
-    `Origin`, `Referer` e `Proxy-Authorization`;
+  encaminha somente:
+  - `/painel` e `/painel/` (`GET`/`HEAD`) com `302` para
+    `https://<PANEL_HOST>/login`, preservando a consulta, sem alcançar
+    upstream e sem emitir cookie;
+  - páginas da interface nova (`/`, `/login`, `/primeiro-acesso`,
+    `/atendimento`, `/equipe`, `/senha`, `/painel/decors`,
+    `/_next/static/*`, `/urbana/*`, `/favicon.ico`, `/icon.png`,
+    `/apple-icon.png`, `GET`/`HEAD`) para `operator-ui:3000` na rede interna
+    `asaas_delivery`;
+  - `/api/panel/*` (`GET`/`HEAD`/`POST`/`DELETE`) para `operator-ui:3000`,
+    que aplica a própria allowlist de sessão, contas e conversas e encaminha
+    ao Connect pela rede interna; o gateway não expõe `/api/operator/*`;
+  - revisão, links profundos e estáticos do painel legado (`GET`/`HEAD`
+    `/painel/revisao`, `/painel/revisao/*`, `/assets/*`) para `panel:8080`,
+    removendo `Cookie`, `Authorization`, `Origin`, `Referer` e
+    `Proxy-Authorization`;
   - API da arquiteta (`GET`/`POST` `/api/briefing/architect/*`, incluindo
     revisão, arquivos, entrega e fila de agendamento) para `panel:8080`,
     preservando o cabeçalho `Authorization` e removendo `Cookie`, `Origin`,
     `Referer` e `X-Forwarded-For`/`X-Real-IP`, como no receptor existente;
-  - lista explícita de `/api/operator` para `urbana-connect:8081` na rede
-    interna `asaas_delivery`, preservando `Cookie`, `Origin`, `Authorization`,
-    `Idempotency-Key`, `Content-Type` e consulta; fixa
-    `X-Forwarded-Proto: https` e `Host: urbana-connect`;
   - qualquer outra rota ou método responde `404` JSON `not_found`, sem
-    alcançar API ou painel;
+    alcançar upstream;
   - todas as respostas recebem `Cache-Control: private, no-store`,
     `X-Urbana-Environment: homologation`, `X-Robots-Tag: noindex, nofollow,
     noarchive`, `Referrer-Policy: no-referrer`, `X-Content-Type-Options:
     nosniff` e `X-Frame-Options: DENY`; o `Server` é removido;
-  - quando a API para ou recusa conexão, responde `502` JSON
-    `{"error":"upstream_unavailable","environment":"homologation"}`, sem
-    `Set-Cookie`, sem redirecionamento e sem troca de destino. Quando retoma,
-    a mesma origem volta a atender;
+  - se a API do Connect cair, a interface responde `503` JSON
+    `{"error":"operator_unavailable"}`, sem `Set-Cookie` ou redirecionamento,
+    enquanto `/login` continua `200`; ao retomar, o login volta a funcionar.
+    Se o gateway cair, a borda responde `502` JSON
+    `{"error":"panel_gateway_unavailable","environment":"homologation"}`;
   - sonda local `http://127.0.0.1:8082/__gateway/health` usada pelo
     healthcheck do Compose; não escuta outra interface.
 - `hml/asaas/compose.asaas.yaml`: adiciona o serviço `panel-gateway` com
@@ -73,55 +82,39 @@ proxy compartilhado ou serviços reais. O ensaio local usa Docker, hosts
   para o Caddy compartilhado (`PANEL_HOST`).
 - `rehearse.py`: validação local reproduzível.
 
-### Lista exata permitida em `/api/operator`
+### Rotas da interface e isolamento de `/api/operator`
 
-| Método | Caminho | Uso |
-|---|---|---|
-| `POST`, `GET`, `DELETE` | `/api/operator/session` | login, sessão atual e saída |
-| `POST` | `/api/operator/session/activity` | renovação explícita de atividade |
-| `POST` | `/api/operator/session/first-access` | primeiro acesso com código |
-| `POST` | `/api/operator/session/password` | troca de senha |
-| `GET`, `POST` | `/api/operator/accounts` | listar e criar atendentes |
-| `GET` | `/api/operator/accounts/{id}` | consultar conta |
-| `POST` | `/api/operator/accounts/{id}/access-reset` | emitir novo código |
-| `POST` | `/api/operator/accounts/{id}/deactivate` | desativar atendente |
-| `POST` | `/api/operator/accounts/{id}/reactivate` | reativar atendente |
-| `GET` | `/api/operator/conversations` | fila humana |
-| `GET` | `/api/operator/conversations/{contactId}` | histórico e contexto |
-| `POST` | `/api/operator/conversations/{contactId}/assume` | assumir conversa |
-| `POST` | `/api/operator/conversations/{contactId}/messages` | responder |
-| `POST` | `/api/operator/conversations/{contactId}/messages/reconcile` | conciliação explícita de envio incerto (C05) |
-| `POST` | `/api/operator/conversations/{contactId}/ownership/urba` | devolver à Urba |
-| `POST` | `/api/operator/conversations/{contactId}/release` | liberação individual de conversa pela CEO (C07) |
-
-`{id}` e `{contactId}` aceitam um único segmento
-`[A-Za-z0-9._:-]{1,160}` (inclusive `%3A` codificado na URL, como
-`poc%3Aana`). Qualquer outro caminho, segmento extra, método ou namespace de
-API é negado com `404`. Rotas futuras exigem alteração explícita neste arquivo
-e revisão de segurança.
+O gateway não encaminha mais `/api/operator/*`: qualquer chamada direta a esse
+namespace no host do painel recebe `404` sem alcançar o Connect. A interface
+nova recebe apenas páginas e `/api/panel/*`; seus route handlers aplicam a
+allowlist de sessão, contas e conversas e encaminham ao Connect pela rede
+interna, preservando `Cookie`, `Origin`, `Idempotency-Key`, `Content-Type` e
+consulta. Caminhos desconhecidos, métodos errados e a API administrativa
+continuam negados com `404`, tanto no gateway quanto na própria interface.
 
 ### Sessão, cache e ambiente
 
-O login e a saída ocorrem no mesmo host HTTPS. O Connect valida o cabeçalho
-`Origin` exatamente igual a `OPERATOR_IDENTITY_ORIGIN`; o gateway apenas o
-preserva. O cookie `__Host-urbana-operator` é emitido pelo Connect sem
-`Domain`, com `Path=/`, `Secure`, `HttpOnly` e `SameSite=Strict`; o gateway não
-o envia ao painel estático nem à API da arquiteta. O isolamento por ambiente
-depende de cada ambiente usar seu próprio `PANEL_HOST`, `PANEL_HOST` no Caddy
-e cookies `__Host-` (host-only); a origem estrangeira é rejeitada e a borda
-não resolve os nomes internos da entrega. Todas as respostas do host do
-painel, inclusive erros, usam `Cache-Control: private, no-store` e
-`X-Urbana-Environment: homologation`. O JSON de erro também informa
+O login (`/login`, `200` em `operator-ui`) e a saída ocorrem no mesmo host
+HTTPS. O Connect valida o cabeçalho `Origin` exatamente igual a
+`OPERATOR_IDENTITY_ORIGIN`; o gateway apenas o preserva. O cookie
+`__Host-urbana-operator` é emitido sem `Domain`, com `Path=/`, `Secure`,
+`HttpOnly` e `SameSite=Strict`; nem o gateway nem a interface o enviam ao
+painel legado ou à API da arquiteta. O isolamento por ambiente depende de cada
+ambiente usar seu próprio `PANEL_HOST`, `PANEL_HOST` no Caddy e cookies
+`__Host-` (host-only); a origem estrangeira é rejeitada e a borda não resolve
+os nomes internos da entrega. Todas as respostas do host do painel, inclusive
+erros, usam `Cache-Control: private, no-store` e
+`X-Urbana-Environment: homologation`. O JSON de erro do gateway também informa
 `homologation`.
 
 ### Isolamento de redes e escritores
 
-O painel e a API ficam somente na rede interna `asaas_delivery` (MongoDB
-continua só em `data_isolated`). O gateway fica em `asaas_delivery` e
-`asaas_webhook_edge`; a borda persistente fica apenas em sua rede externa e
-em `asaas_webhook_edge`, sem rota para `asaas_delivery`. O receptor existente
-permanece em `asaas_webhook_edge` e `asaas_delivery` para páginas da cliente,
-webhooks e revisão da arquiteta.
+O painel legado, a interface nova (`operator-ui`) e a API ficam somente na
+rede interna `asaas_delivery` (MongoDB continua só em `data_isolated`). O
+gateway fica em `asaas_delivery` e `asaas_webhook_edge`; a borda persistente
+fica apenas em sua rede externa e em `asaas_webhook_edge`, sem rota para
+`asaas_delivery`. O receptor existente permanece em `asaas_webhook_edge` e
+`asaas_delivery` para páginas da cliente, webhooks e revisão da arquiteta.
 
 Como `/api/operator/*` foi retirado do receptor do host público, apenas o host
 do painel, pelo gateway, encaminha operações do operador. A I04 suspendeu as
@@ -146,26 +139,34 @@ python3 hml/panel-hml/rehearse.py \
 O ensaio valida os arquivos de exemplo, `caddy validate` do gateway, do
 receptor existente, dos blocos do hostinger e da borda do painel, o
 `docker compose config` do projeto base e do projeto Asaas (inclusive com
-`PANEL_HOST` sobrescrito), e sobe containers efêmeros com API, painel, site
-público, receptor existente, gateway e borda Caddy simulados. Ele verifica:
+`PANEL_HOST` sobrescrito) em ambiente isolado, sem herdar segredos do shell, e
+sobe containers efêmeros com API, painel legado, `operator-ui`, site público,
+receptor existente, gateway e borda Caddy simulados. Ele verifica:
 
 - site público sem API/privado; host `app-hml` com revisão, links profundos,
   recursos estáticos, credencial da arquiteta, entrega, webhooks e páginas da
-  cliente preservados, mas sem `/painel` do operador nem `/api/operator/*`;
-- login/saída HTTPS na mesma origem, `Origin` estrangeiro ou HTTP negado,
-  cookie `__Host-urbana-operator` sem `Domain` com atributos seguros e limpeza
-  na saída, sessão invisível ao painel estático e à API da arquiteta;
-- todas as rotas permitidas da tabela acima encaminhadas com consulta,
-  `Origin`, cookie, `Idempotency-Key` e `X-Forwarded-Proto: https`; rotas
-  desconhecidas, métodos errados e outras APIs negados com `404`;
+  cliente preservados, mas sem `/painel` do operador nem `/api/operator/*` ou
+  `/api/panel/*`;
+- `/painel` e `/painel/` no host do painel recebem `302` com `Location` exato
+  para `/login` preservando consulta; `/login` responde `200` no
+  `operator-ui` separado e as páginas permitidas da interface nova são
+  servidas pelo mesmo upstream;
+- login/saída HTTPS em `/api/panel/session` na mesma origem, `Origin`
+  estrangeiro ou HTTP negado, cookie `__Host-urbana-operator` sem `Domain` com
+  atributos seguros e limpeza na saída, sessão invisível ao painel legado e à
+  API da arquiteta;
+- rotas `/api/panel/*` encaminhadas ao `operator-ui` com consulta, `Origin`,
+  cookie, `Idempotency-Key` e `X-Forwarded-Proto: https`; `/api/operator/*`,
+  rotas desconhecidas, métodos errados e outras APIs negados com `404`;
 - `Cache-Control: private, no-store`, `X-Urbana-Environment: homologation`,
   cabeçalhos de segurança e ausência de `Set-Cookie` em falhas;
-- erro `502` explícito ao parar a API (e ao parar o gateway), painel estático
-  ainda servido com a API parada, retorno do login na mesma origem depois de
-  retomar, sem troca de destino;
+- API parada: `/api/panel/session` responde `503` explícito
+  `operator_unavailable` sem `Set-Cookie`, enquanto `/painel` continua `302` e
+  `/login` continua `200`; retomada restaura o login. Gateway parado: borda
+  responde `502` explícito sem troca de destino;
 - redes internas, ausência de portas publicadas nos serviços internos, borda
   só no loopback, borda sem resolver ou alcançar a API interna e gateway
-  alcançando `panel`/`urbana-connect`;
+  alcançando `panel`/`operator-ui`/`urbana-connect`;
 - remoção dos containers, redes e volumes efêmeros ao final.
 
 ## Resultados do ensaio local
@@ -190,6 +191,13 @@ no worktree da I04 após a troca do operador, sem dados pessoais ou segredos:
 - Logs completos guardados fora do repositório em
   `.local/execucao-urbana-v1/evidencias-i04/ensaio-panel-hml.log`,
   `ensaio-site-recovery.log` e `ensaio-site-preview.log`.
+
+Reexecução de 30/12/2026 no contrato atual de `/painel` e `operator-ui`, com
+ambiente de shell contendo variáveis fictícias (`URBANA_FINANCE_TOKEN`,
+`HERMES_CHANNEL_ENABLED=false`, `HERMES_POC_ENABLED=true`) e sem vazamento
+delas na saída: **163 verificações PASS**, código de saída `0`. Os containers
+`operator-ui` e API são isolados na rede `asaas_delivery`; a borda só resolve o
+gateway e o gateway alcança os upstreams internos.
 
 ## Pré-requisitos operacionais ainda pendentes
 

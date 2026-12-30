@@ -7,6 +7,7 @@ reais e nao imprime segredos temporarios.
 """
 
 import argparse
+import atexit
 import http.client
 import json
 import os
@@ -17,7 +18,7 @@ import socket
 import ssl
 import subprocess
 from pathlib import Path
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, mkdtemp
 from time import monotonic, sleep
 from uuid import uuid4
 
@@ -71,11 +72,21 @@ class Checks:
 CHECKS = Checks()
 
 
+_PROCESS_HOME = mkdtemp(prefix="urbana-panel-hml-process-")
+atexit.register(shutil.rmtree, _PROCESS_HOME, ignore_errors=True)
+PROCESS_ENV = {
+    "PATH": os.environ.get("PATH", "/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"),
+    "HOME": _PROCESS_HOME,
+    "DOCKER_CONFIG": _PROCESS_HOME,
+    "DOCKER_CLI_HINTS": "false",
+}
+
+
 def run(command, *, check=True, input=None):
-    result = subprocess.run(command, capture_output=True, text=True, input=input)
+    result = subprocess.run(command, capture_output=True, text=True, input=input, env=PROCESS_ENV)
     if check and result.returncode:
         detail = (result.stderr or result.stdout).strip()
-        raise RuntimeError(f"Falhou: {' '.join(command[:4])}...: {detail}")
+        raise RuntimeError(f"Falhou: {' '.join(command[:4])}...: {detail[:400]}")
     return result.stdout.strip()
 
 
@@ -84,7 +95,7 @@ def docker(*args, **kwargs):
 
 
 def docker_capture(*args):
-    return subprocess.run(["docker", *args], capture_output=True, text=True)
+    return subprocess.run(["docker", *args], capture_output=True, text=True, env=PROCESS_ENV)
 
 
 def compose(project, files, env_file, *args, workdir=None, check=True):
@@ -183,6 +194,7 @@ def synthetic_stack_env(panel_host=None):
         "HERMES_IMAGE": "hermes@sha256:" + "4" * 64,
         "PROXY_IMAGE": "squid@sha256:" + "5" * 64,
         "ASAAS_WEBHOOK_IMAGE": "caddy@sha256:" + "6" * 64,
+        "OPERATOR_UI_IMAGE": "urbana-site@sha256:" + "7" * 64,
         "HML_API_PORT": "18081",
         "HML_ORIGIN": "https://app-hml.urbanadobrasil.com",
         "HERMES_API_SERVER_KEY": "fixture",
@@ -270,6 +282,10 @@ def validate_compose(workspace):
             raise RuntimeError(f"Compose {label}: painel legado deve ficar desligado.")
         if str(api_env.get("HERMES_POC_ENABLED", "")).lower() != "false":
             raise RuntimeError(f"Compose {label}: simulacao Hermes deve ficar desligada.")
+        if str(api_env.get("HERMES_CHANNEL_ENABLED", "")).lower() != "true":
+            raise RuntimeError(f"Compose {label}: canal oficial Hermes deve ficar ligado por padrao.")
+        if str(api_env.get("PAYMENTS_POC_API_ENABLED", "")).lower() != "false":
+            raise RuntimeError(f"Compose {label}: API POC de pagamentos deve ficar desligada.")
         if str(api_env.get("OPERATOR_PANEL_API_TOKEN", "")) != "":
             raise RuntimeError(f"Compose {label}: token comum do painel deve estar ausente/vazio.")
         if str(api_env.get("OPERATOR_LEGACY_RECONCILIATION_ENABLED", "")).lower() != "false":
@@ -501,20 +517,20 @@ def write_fixtures(workspace, session_token, architect_token):
 		}}
 		respond @health "ok" 200
 		@panel_cookie_leak {{
-			method GET
-			path /painel /painel/ /painel/revisao /painel/revisao/* /assets/*
+			method GET HEAD
+			path /painel/revisao /painel/revisao/* /assets/*
 			header Cookie "*"
 		}}
 		respond @panel_cookie_leak "cookie_leak" 418
 		@panel_auth_leak {{
-			method GET
-			path /painel /painel/ /painel/revisao /painel/revisao/* /assets/*
+			method GET HEAD
+			path /painel/revisao /painel/revisao/* /assets/*
 			header Authorization "*"
 		}}
 		respond @panel_auth_leak "auth_leak" 418
 		@panel_ok {{
-			method GET
-			path /painel /painel/ /painel/revisao /painel/revisao/* /assets/*
+			method GET HEAD
+			path /painel/revisao /painel/revisao/* /assets/*
 		}}
 		header @panel_ok Cache-Control "no-store"
 		respond @panel_ok "panel_reached uri={{http.request.uri}}" 200
@@ -550,6 +566,74 @@ def write_fixtures(workspace, session_token, architect_token):
 		respond "panel-unexpected" 418
 	}}
 }}
+"""
+    operator_ui_config = """\
+{
+	admin off
+	auto_https off
+}
+
+(to_connect) {
+	rewrite * /api/operator{uri}
+	reverse_proxy api:8081 {
+		header_up Host urbana-connect
+		header_up X-Forwarded-Proto https
+		header_up -Authorization
+		header_up -Proxy-Authorization
+		header_down -Server
+	}
+}
+
+:3000 {
+	header X-Operator-UI-Hit "operator-ui"
+	header -Server
+	@pages {
+		method GET HEAD
+		path / /login /primeiro-acesso /atendimento /equipe /senha /painel/decors /_next/static/* /urbana/* /favicon.ico /icon.png /apple-icon.png
+	}
+	handle @pages {
+		header Cache-Control "private, no-store"
+		respond "operator_ui_page uri={http.request.uri}" 200
+	}
+	handle_path /api/panel/* {
+		@api_session {
+			method GET HEAD POST DELETE
+			path /session
+		}
+		handle @api_session {
+			import to_connect
+		}
+		@api_read {
+			method GET HEAD
+			path_regexp ^/(accounts|accounts/[A-Za-z0-9._:-]{1,160}|conversations|conversations/[A-Za-z0-9._:-]{1,160})$
+		}
+		handle @api_read {
+			import to_connect
+		}
+		@api_write {
+			method POST
+			path_regexp ^/(session/activity|session/password|session/first-access|accounts|accounts/[A-Za-z0-9._:-]{1,160}/(access-reset|deactivate|reactivate)|conversations/[A-Za-z0-9._:-]{1,160}/(assume|messages|messages/reconcile|ownership/urba|release))$
+		}
+		handle @api_write {
+			import to_connect
+		}
+		respond `{"error":"not_found"}` 404
+	}
+	handle_errors {
+		@unavailable expression {http.error.status_code} >= 500
+		handle @unavailable {
+			header Content-Type "application/json; charset=utf-8"
+			header Cache-Control "private, no-store"
+			respond `{"error":"operator_unavailable"}` 503
+		}
+		handle {
+			header Content-Type "application/json; charset=utf-8"
+			header Cache-Control "private, no-store"
+			respond `{"error":"operator_unavailable"}` 503
+		}
+	}
+	respond `{"error":"not_found"}` 404
+}
 """
     site_config = """\
 {
@@ -597,6 +681,7 @@ invasor.urbana.test {{
     files = {
         "api.Caddyfile": api_config,
         "panel.Caddyfile": panel_config,
+        "operator-ui.Caddyfile": operator_ui_config,
         "site.Caddyfile": site_config,
         "edge.Caddyfile": edge_wrapper,
     }
@@ -665,9 +750,10 @@ def expect_https(port, host, method, path, expected_status, ca_file, *, headers=
     if forbid_set_cookie and set_cookies:
         raise RuntimeError(f"{label}: resposta inesperada com Set-Cookie.")
     if forbid_fixture_hits is not None:
-        hit = response_headers.get("x-fixture-hit")
-        if hit is not None and hit in forbid_fixture_hits:
-            raise RuntimeError(f"{label}: requisicao bloqueada alcancou upstream simulado.")
+        for header_name in ("x-fixture-hit", "x-operator-ui-hit"):
+            hit = response_headers.get(header_name)
+            if hit is not None and hit in forbid_fixture_hits:
+                raise RuntimeError(f"{label}: requisicao bloqueada alcancou upstream simulado.")
     CHECKS.ok(label)
     return status, response_headers, set_cookies, payload
 
@@ -750,6 +836,8 @@ class Rehearsal:
                               workspace / "api.Caddyfile")
         self.create_container("panel", "panel", self.delivery_network, ["panel"],
                               workspace / "panel.Caddyfile")
+        self.create_container("operator-ui", "operator-ui", self.delivery_network, ["operator-ui"],
+                              workspace / "operator-ui.Caddyfile")
         self.create_container("site", "site", self.front_network, ["site-public"],
                               workspace / "site.Caddyfile")
         self.create_container("receiver", "asaas-webhook", self.edge_network, ["asaas-webhook"],
@@ -762,7 +850,7 @@ class Rehearsal:
                               env_file=panel_env, publish="127.0.0.1::443",
                               extra_mounts=[(workspace / "Caddyfile.panel", "/etc/caddy/Caddyfile.panel")])
         self.connect_network("edge", self.edge_network)
-        for service in ("api", "panel", "site", "receiver", "gateway", "edge"):
+        for service in ("api", "panel", "operator-ui", "site", "receiver", "gateway", "edge"):
             docker("start", self.container_names[service])
 
     def edge_port(self):
@@ -788,7 +876,7 @@ class Rehearsal:
             result = subprocess.run(
                 ["docker", "exec", self.container_names["edge"], "cat",
                  "/data/caddy/pki/authorities/local/root.crt"],
-                capture_output=True,
+                capture_output=True, env=PROCESS_ENV,
             )
             if result.returncode == 0 and result.stdout:
                 certificate.write_bytes(result.stdout)
@@ -802,8 +890,13 @@ class Rehearsal:
         while monotonic() < deadline:
             try:
                 status, _, _, _ = https_request(port, "publico.urbana.test", "GET", "/", ca_file)
-                status_panel, _, _, _ = https_request(port, PANEL_HOST_TEST, "GET", "/painel", ca_file)
-                if status == 200 and status_panel == 200:
+                status_login, _, _, _ = https_request(
+                    port, PANEL_HOST_TEST, "GET", "/login", ca_file
+                )
+                status_review, _, _, _ = https_request(
+                    port, "app-hml.urbana.test", "GET", "/painel/revisao", ca_file
+                )
+                if status == 200 and status_login == 200 and status_review == 200:
                     return
             except (OSError, ssl.SSLError, http.client.HTTPException) as error:
                 last_error = error
@@ -823,14 +916,15 @@ class Rehearsal:
     def assert_panel_cache_headers(self, port, host, method, path, expected_status, ca_file, *,
                                    headers=None, body=None, extra=None, body_contains=None,
                                    body_absent=None, forbid_set_cookie=False, forbidden_headers=None,
-                                   label=None):
+                                   forbid_fixture_hits=None, label=None):
         return expect_https(
             port, host, method, path, expected_status, ca_file,
             headers=headers, body=body,
             required_headers={**self.panel_headers(), **(extra or {})},
             forbidden_headers=forbidden_headers,
             body_contains=body_contains, body_absent=body_absent,
-            forbid_set_cookie=forbid_set_cookie, label=label,
+            forbid_set_cookie=forbid_set_cookie,
+            forbid_fixture_hits=forbid_fixture_hits, label=label,
         )
 
     def run(self):
@@ -868,6 +962,8 @@ class Rehearsal:
         for method, path in (
             ("GET", "/api/operator/session"),
             ("POST", "/api/operator/session"),
+            ("GET", "/api/panel/session"),
+            ("GET", "/api/panel/conversations"),
             ("GET", "/api/v1/health"),
             ("GET", "/painel"),
             ("POST", "/api/webhook"),
@@ -875,9 +971,15 @@ class Rehearsal:
             expect_https(
                 port, "publico.urbana.test", method, path, 404, certificate,
                 body_contains=["site_sem_api"],
-                forbid_fixture_hits={"api", "panel"},
+                forbid_fixture_hits={"api", "panel", "operator-ui"},
                 label=f"{method} publico{path} -> 404 sem API",
             )
+        expect_https(
+            port, "publico.urbana.test", "GET", "/login", 404, certificate,
+            body_contains=["site_not_found"],
+            forbid_fixture_hits={"api", "panel", "operator-ui"},
+            label="GET publico/login -> 404 login nao vaza no site publico",
+        )
 
         # RECEPTOR EXISTENTE (APP-HML): REVISAO/ARQUIVOS/RECEPTOR PRESERVADOS, OPERADOR FECHADO
         expect_https(
@@ -933,19 +1035,22 @@ class Rehearsal:
         for method, path in (
             ("GET", "/painel/outro"),
             ("POST", "/painel"),
+            ("GET", "/login"),
             ("GET", "/api/operator/session"),
             ("POST", "/api/operator/session"),
             ("GET", "/api/operator/accounts"),
             ("GET", "/api/operator/conversations"),
             ("POST", "/api/operator/conversations/poc:ana/release"),
             ("POST", "/api/operator/conversations/poc:ana/messages/reconcile"),
+            ("GET", "/api/panel/session"),
+            ("POST", "/api/panel/conversations/poc:ana/assume"),
             ("GET", "/api/v1/health"),
             ("GET", "/fora-da-lista"),
         ):
             expect_https(
                 port, "app-hml.urbana.test", method, path, 404, certificate,
-                body_absent=["panel_reached", "reached=api", "client-page"],
-                forbid_fixture_hits={"api", "panel"},
+                body_absent=["panel_reached", "operator_ui_page", "reached=api", "client-page"],
+                forbid_fixture_hits={"api", "panel", "operator-ui"},
                 label=f"{method} app-hml{path} -> 404 sem operador/API",
             )
 
@@ -967,20 +1072,79 @@ class Rehearsal:
             label="GET app-hml/painel com consulta -> consulta preservada no redirecionamento",
         )
 
-        # PAINEL: ESTATICOS, REVISAO, LINKS PROFUNDOS E ISOLAMENTO DE CABECALHOS
+        # ENTRADA ANTIGA NO NOVO HOST -> REDIRECIONAMENTO PARA LOGIN DO OPERATOR-UI
+        for method, path, expected_location in (
+            ("GET", "/painel", f"https://{panel_host}/login?"),
+            ("HEAD", "/painel", f"https://{panel_host}/login?"),
+            ("GET", "/painel/", f"https://{panel_host}/login?"),
+            ("GET", "/painel?origem=legado", f"https://{panel_host}/login?origem=legado"),
+            ("GET", "/painel/?x=1", f"https://{panel_host}/login?x=1"),
+        ):
+            status, headers, set_cookies, body = expect_https(
+                port, panel_host, method, path, 302, certificate,
+                headers={"Cookie": "sintetico=1", "Authorization": "Bearer sintetico"},
+                required_headers={**self.panel_headers(),
+                                  "strict-transport-security": "max-age="},
+                location=expected_location, forbid_set_cookie=True,
+                forbid_fixture_hits={"api", "panel", "site", "operator-ui"},
+                label=f"{method} painel{path} -> 302 Location {expected_location}",
+            )
+            if set_cookies:
+                raise RuntimeError("Redirecionamento de /painel nao pode emitir cookie.")
+
         status, headers, set_cookies, body = self.assert_panel_cache_headers(
-            port, panel_host, "GET", "/painel", 200, certificate,
-            headers={"Cookie": "sintetico=1", "Authorization": "Bearer sintetico"},
-            body_contains=["panel_reached uri=/painel"],
+            port, panel_host, "GET", "/login", 200, certificate,
+            body_contains=["operator_ui_page uri=/login"],
+            extra={"x-operator-ui-hit": "operator-ui",
+                   "strict-transport-security": "max-age="},
+            label="GET painel/login -> 200 servido pelo operator-ui separado",
+        )
+        for path in (
+            "/",
+            "/primeiro-acesso",
+            "/atendimento",
+            "/equipe",
+            "/senha",
+            "/painel/decors",
+            "/_next/static/app.js",
+            "/urbana/logo.svg",
+            "/favicon.ico",
+            "/icon.png",
+            "/apple-icon.png",
+        ):
+            self.assert_panel_cache_headers(
+                port, panel_host, "GET", path, 200, certificate,
+                body_contains=["operator_ui_page", f"uri={path}"],
+                extra={"x-operator-ui-hit": "operator-ui",
+                       "strict-transport-security": "max-age="},
+                label=f"GET painel{path} -> pagina servida pelo operator-ui",
+            )
+        self.assert_panel_cache_headers(
+            port, panel_host, "POST", "/login", 404, certificate,
+            body_contains=['"error":"not_found"'],
+            forbid_fixture_hits={"api", "panel", "operator-ui", "site"},
+            label="POST painel/login -> 404 no gateway sem alcancar operator-ui",
+        )
+        self.assert_panel_cache_headers(
+            port, panel_host, "GET", "/painel/desconhecido", 404, certificate,
+            body_contains=['"error":"not_found"'],
+            forbid_fixture_hits={"api", "panel", "operator-ui", "site"},
+            label="GET painel/painel/desconhecido -> 404 no gateway sem alcancar o painel",
+        )
+
+        # REVISAO NO PAINEL LEGADO: COOKIE E CREDENCIAL NAO VAZAM
+        status, headers, set_cookies, body = self.assert_panel_cache_headers(
+            port, panel_host, "GET", "/painel/revisao?briefingId=sintetico", 200, certificate,
+            headers={"Cookie": "sintetico=1", "Authorization": "Bearer sintetico",
+                     "Origin": "https://origem-estrangeira.urbana.test"},
+            body_contains=["panel_reached", "?briefingId=sintetico"],
             extra={"strict-transport-security": "max-age="},
-            label="GET painel/painel -> SPA preservada sem cache",
+            label="GET painel/painel/revisao -> SPA legada preservada sem cache",
         )
         if b"cookie_leak" in body or b"auth_leak" in body:
-            raise RuntimeError("O painel estatico recebeu cookie ou credencial do navegador.")
-        CHECKS.ok("Cookie e Authorization nao chegam ao container do painel estatico")
+            raise RuntimeError("O painel legado recebeu cookie ou credencial do navegador.")
+        CHECKS.ok("Cookie e Authorization nao chegam ao container do painel legado")
         for path, marker in (
-            ("/painel/", "panel_reached"),
-            ("/painel/revisao?briefingId=sintetico", "?briefingId=sintetico"),
             ("/painel/revisao/", "panel_reached"),
             ("/painel/revisao/abc/deep-link", "panel_reached"),
             ("/assets/app.js", "panel_reached"),
@@ -991,11 +1155,6 @@ class Rehearsal:
                 body_contains=[marker],
                 label=f"GET painel{path} -> preservado",
             )
-        self.assert_panel_cache_headers(
-            port, panel_host, "GET", "/painel/desconhecido", 404, certificate,
-            body_contains=["panel_unknown"],
-            label="GET painel/painel/desconhecido -> negado pelo painel",
-        )
 
         # ARQUITETA PELO HOST DO PAINEL
         self.assert_panel_cache_headers(
@@ -1021,35 +1180,35 @@ class Rehearsal:
 
         # LOGIN E SAIDA NA MESMA ORIGEM HTTPS, COOKIE E CACHE
         self.assert_panel_cache_headers(
-            port, panel_host, "POST", "/api/operator/session", 403, certificate,
+            port, panel_host, "POST", "/api/panel/session", 403, certificate,
             headers={"Content-Type": "application/json"},
             body=API_LOGIN_BODY.encode("utf-8"),
             body_contains=['"origin_not_allowed"'],
             forbid_set_cookie=True,
-            label="POST painel/api/operator/session sem Origin -> 403",
+            label="POST painel/api/panel/session sem Origin -> 403",
         )
         self.assert_panel_cache_headers(
-            port, panel_host, "POST", "/api/operator/session", 403, certificate,
+            port, panel_host, "POST", "/api/panel/session", 403, certificate,
             headers={"Content-Type": "application/json", "Origin": "https://outro.urbana.test"},
             body=API_LOGIN_BODY.encode("utf-8"),
             body_contains=['"origin_not_allowed"'],
             forbid_set_cookie=True,
-            label="POST painel/api/operator/session com Origin estrangeiro -> 403",
+            label="POST painel/api/panel/session com Origin estrangeiro -> 403",
         )
         self.assert_panel_cache_headers(
-            port, panel_host, "POST", "/api/operator/session", 403, certificate,
+            port, panel_host, "POST", "/api/panel/session", 403, certificate,
             headers={"Content-Type": "application/json", "Origin": "http://painel.urbana.test"},
             body=API_LOGIN_BODY.encode("utf-8"),
             body_contains=['"origin_not_allowed"'],
             forbid_set_cookie=True,
-            label="POST painel/api/operator/session com Origin HTTP -> 403",
+            label="POST painel/api/panel/session com Origin HTTP -> 403",
         )
         status, headers, set_cookies, body = self.assert_panel_cache_headers(
-            port, panel_host, "POST", "/api/operator/session", 200, certificate,
+            port, panel_host, "POST", "/api/panel/session", 200, certificate,
             headers={"Content-Type": "application/json", "Origin": panel_origin},
             body=API_LOGIN_BODY.encode("utf-8"),
             body_contains=['"id":"conta-sintetica"', '"role":"CEO"'],
-            label="POST painel/api/operator/session com Origin HTTPS -> login",
+            label="POST painel/api/panel/session com Origin HTTPS -> login",
         )
         session_cookies = [value for value in set_cookies if value.startswith("__Host-urbana-operator=")]
         if len(session_cookies) != 1:
@@ -1064,42 +1223,42 @@ class Rehearsal:
             raise RuntimeError("Cookie de sessao nao corresponde ao valor emitido pela API simulada.")
         CHECKS.ok("Cookie __Host-urbana-operator com Path=/, Secure, HttpOnly, SameSite=Strict e sem Domain")
         self.assert_panel_cache_headers(
-            port, panel_host, "GET", "/api/operator/session", 200, certificate,
+            port, panel_host, "GET", "/api/panel/session", 200, certificate,
             headers={"Cookie": cookie_header},
             body_contains=['"id":"conta-sintetica"'],
-            label="GET painel/api/operator/session com cookie -> sessao atual",
+            label="GET painel/api/panel/session com cookie -> sessao atual",
         )
         self.assert_panel_cache_headers(
-            port, panel_host, "GET", "/api/operator/session", 401, certificate,
+            port, panel_host, "GET", "/api/panel/session", 401, certificate,
             body_contains=['{"error":"session_required"}'],
-            label="GET painel/api/operator/session sem cookie -> 401 preservado",
+            label="GET painel/api/panel/session sem cookie -> 401 preservado",
         )
         self.assert_panel_cache_headers(
-            port, panel_host, "GET", "/api/operator/session", 401, certificate,
+            port, panel_host, "GET", "/api/panel/session", 401, certificate,
             headers={"Cookie": "__Host-urbana-operator=valor-sintetico-invalido"},
             body_contains=['{"error":"session_required"}'],
-            label="GET painel/api/operator/session com cookie invalido -> 401",
+            label="GET painel/api/panel/session com cookie invalido -> 401",
         )
 
         # ROTAS PERMITIDAS DA API DO OPERADOR
         allowed_routes = [
-            ("GET", "/api/operator/accounts", None, True),
-            ("POST", "/api/operator/accounts", None, True),
-            ("GET", "/api/operator/accounts/conta-sintetica", None, True),
-            ("POST", "/api/operator/accounts/conta-sintetica/access-reset", None, True),
-            ("POST", "/api/operator/accounts/conta-sintetica/deactivate", None, True),
-            ("POST", "/api/operator/accounts/conta-sintetica/reactivate", None, True),
-            ("POST", "/api/operator/session/activity", None, True),
-            ("POST", "/api/operator/session/password", None, True),
-            ("POST", "/api/operator/session/first-access", None, False),
-            ("GET", "/api/operator/conversations", None, True),
-            ("GET", "/api/operator/conversations?estado=AGUARDANDO", None, True),
-            ("GET", "/api/operator/conversations/poc%3Aana", None, True),
-            ("POST", "/api/operator/conversations/poc%3Aana/assume", None, True),
-            ("POST", "/api/operator/conversations/poc%3Aana/messages", "idem-sintetico-1", True),
-            ("POST", "/api/operator/conversations/poc%3Aana/messages/reconcile", "idem-sintetico-3", True),
-            ("POST", "/api/operator/conversations/poc%3Aana/ownership/urba", "idem-sintetico-2", True),
-            ("POST", "/api/operator/conversations/poc%3Aana/release", None, True),
+            ("GET", "/api/panel/accounts", None, True),
+            ("POST", "/api/panel/accounts", None, True),
+            ("GET", "/api/panel/accounts/conta-sintetica", None, True),
+            ("POST", "/api/panel/accounts/conta-sintetica/access-reset", None, True),
+            ("POST", "/api/panel/accounts/conta-sintetica/deactivate", None, True),
+            ("POST", "/api/panel/accounts/conta-sintetica/reactivate", None, True),
+            ("POST", "/api/panel/session/activity", None, True),
+            ("POST", "/api/panel/session/password", None, True),
+            ("POST", "/api/panel/session/first-access", None, False),
+            ("GET", "/api/panel/conversations", None, True),
+            ("GET", "/api/panel/conversations?estado=AGUARDANDO", None, True),
+            ("GET", "/api/panel/conversations/poc%3Aana", None, True),
+            ("POST", "/api/panel/conversations/poc%3Aana/assume", None, True),
+            ("POST", "/api/panel/conversations/poc%3Aana/messages", "idem-sintetico-1", True),
+            ("POST", "/api/panel/conversations/poc%3Aana/messages/reconcile", "idem-sintetico-3", True),
+            ("POST", "/api/panel/conversations/poc%3Aana/ownership/urba", "idem-sintetico-2", True),
+            ("POST", "/api/panel/conversations/poc%3Aana/release", None, True),
         ]
         for method, path, idempotency, with_cookie in allowed_routes:
             request_headers = {"Origin": panel_origin, "Authorization": "Bearer sintetico"}
@@ -1113,10 +1272,10 @@ class Rehearsal:
             status, headers, set_cookies, body = self.assert_panel_cache_headers(
                 port, panel_host, method, path, 200, certificate,
                 headers=request_headers, body=request_body,
-                extra={"x-fixture-hit": "api"},
+                extra={"x-fixture-hit": "api", "x-operator-ui-hit": "operator-ui"},
                 body_contains=["reached=api", f"method={method}", f"origin={panel_origin}",
                                "proto=https", "host=urbana-connect"],
-                label=f"{method} painel{path} -> rota permitida encaminhada",
+                label=f"{method} painel{path} -> rota permitida encaminhada via operator-ui",
             )
             if idempotency and f"idempotency={idempotency}" not in body.decode("utf-8", errors="replace"):
                 raise RuntimeError(f"{method} {path}: Idempotency-Key nao foi preservada.")
@@ -1127,31 +1286,31 @@ class Rehearsal:
 
         # ROTAS DESCONHECIDAS, METODOS ERRADOS E OUTRAS APIS NEGADOS
         blocked_routes = [
-            ("GET", "/api/operator"),
-            ("GET", "/api/operator/"),
-            ("GET", "/api/operator/session/"),
-            ("GET", "/api/operator/desconhecido"),
-            ("GET", "/api/operator/session/desconhecido"),
-            ("GET", "/api/operator/accounts/conta-sintetica/desconhecido"),
-            ("POST", "/api/operator/accounts/conta-sintetica/delete-all"),
-            ("GET", "/api/operator/accounts/conta-sintetica/deactivate"),
-            ("PUT", "/api/operator/session"),
-            ("DELETE", "/api/operator/accounts"),
-            ("PATCH", "/api/operator/accounts/conta-sintetica"),
-            ("POST", "/api/operator/conversations"),
-            ("DELETE", "/api/operator/conversations/poc:ana"),
-            ("GET", "/api/operator/conversations/poc:ana/messages"),
-            ("POST", "/api/operator/conversations/poc:ana/messages/extra"),
-            ("GET", "/api/operator/conversations/poc:ana/messages/reconcile"),
-            ("POST", "/api/operator/conversations/poc:ana/messages/reconcile/extra"),
-            ("POST", "/api/operator/conversations/poc:ana/messages/reconcile/"),
-            ("GET", "/api/operator/conversations/poc:ana/release"),
-            ("DELETE", "/api/operator/conversations/poc:ana/release"),
-            ("POST", "/api/operator/conversations/poc:ana/release/extra"),
-            ("POST", "/api/operator/conversations/poc:ana/release/"),
-            ("POST", "/api/operator/conversations/a/b/release"),
-            ("POST", "/api/operator/conversations/a/b/messages/reconcile"),
-            ("GET", "/api/operator/conversations/a/b"),
+            ("GET", "/api/panel"),
+            ("GET", "/api/panel/"),
+            ("GET", "/api/panel/session/"),
+            ("GET", "/api/panel/desconhecido"),
+            ("GET", "/api/panel/session/desconhecido"),
+            ("GET", "/api/panel/accounts/conta-sintetica/desconhecido"),
+            ("POST", "/api/panel/accounts/conta-sintetica/delete-all"),
+            ("GET", "/api/panel/accounts/conta-sintetica/deactivate"),
+            ("PUT", "/api/panel/session"),
+            ("DELETE", "/api/panel/accounts"),
+            ("PATCH", "/api/panel/accounts/conta-sintetica"),
+            ("POST", "/api/panel/conversations"),
+            ("DELETE", "/api/panel/conversations/poc:ana"),
+            ("GET", "/api/panel/conversations/poc:ana/messages"),
+            ("POST", "/api/panel/conversations/poc:ana/messages/extra"),
+            ("GET", "/api/panel/conversations/poc:ana/messages/reconcile"),
+            ("POST", "/api/panel/conversations/poc:ana/messages/reconcile/extra"),
+            ("POST", "/api/panel/conversations/poc:ana/messages/reconcile/"),
+            ("GET", "/api/panel/conversations/poc:ana/release"),
+            ("DELETE", "/api/panel/conversations/poc:ana/release"),
+            ("POST", "/api/panel/conversations/poc:ana/release/extra"),
+            ("POST", "/api/panel/conversations/poc:ana/release/"),
+            ("POST", "/api/panel/conversations/a/b/release"),
+            ("POST", "/api/panel/conversations/a/b/messages/reconcile"),
+            ("GET", "/api/panel/conversations/a/b"),
             ("GET", "/api/v1/health"),
             ("GET", "/api/webhook"),
             ("POST", "/api/payments/asaas/webhook"),
@@ -1172,34 +1331,66 @@ class Rehearsal:
             request_body = b"{}" if method in {"POST", "PUT", "PATCH"} else None
             if request_body is not None:
                 request_headers["Content-Type"] = "application/json"
+            via_operator_ui = (path.startswith("/api/panel/")
+                               and method in {"GET", "HEAD", "POST", "DELETE"})
+            required = self.panel_headers()
+            if via_operator_ui:
+                required = {**required, "x-operator-ui-hit": "operator-ui"}
             status, headers, set_cookies, body = expect_https(
                 port, panel_host, method, path, 404, certificate,
                 headers=request_headers, body=request_body,
-                required_headers=self.panel_headers(),
+                required_headers=required,
                 body_contains=['"error":"not_found"'],
-                forbid_fixture_hits={"api", "panel"},
-                label=f"{method} painel{path} -> 404 rota desconhecida",
+                forbid_fixture_hits={"api", "panel"} if via_operator_ui
+                else {"api", "panel", "operator-ui"},
+                label=f"{method} painel{path} -> 404 rota desconhecida ou negada",
             )
             if b"reached=api" in body or b"panel_reached" in body:
                 raise RuntimeError(f"{method} {path}: rota bloqueada alcancou upstream.")
 
+        # A API DIRETA DO OPERADOR NAO EXISTE MAIS NO GATEWAY: SO /api/panel/* PARA O OPERATOR-UI
+        for method, path in (
+            ("GET", "/api/operator"),
+            ("GET", "/api/operator/"),
+            ("GET", "/api/operator/session"),
+            ("POST", "/api/operator/session"),
+            ("DELETE", "/api/operator/session"),
+            ("GET", "/api/operator/accounts"),
+            ("POST", "/api/operator/accounts"),
+            ("GET", "/api/operator/conversations"),
+            ("POST", "/api/operator/conversations/poc:ana/messages"),
+        ):
+            request_headers = {"Origin": panel_origin, "Cookie": cookie_header,
+                               "Authorization": architect_auth}
+            request_body = b"{}" if method in {"POST", "DELETE"} else None
+            if request_body is not None:
+                request_headers["Content-Type"] = "application/json"
+            expect_https(
+                port, panel_host, method, path, 404, certificate,
+                headers=request_headers, body=request_body,
+                required_headers=self.panel_headers(),
+                body_contains=['"error":"not_found"'],
+                forbid_fixture_hits={"api", "panel", "operator-ui", "site"},
+                label=f"{method} painel{path} -> 404 direto bloqueado no gateway",
+            )
+
         # METODO DELETE LOGOUT E SAIDA
         self.assert_panel_cache_headers(
-            port, panel_host, "DELETE", "/api/operator/session", 403, certificate,
+            port, panel_host, "DELETE", "/api/panel/session", 403, certificate,
             headers={"Origin": "https://outro.urbana.test", "Cookie": cookie_header},
             body_contains=['"origin_not_allowed"'],
-            label="DELETE painel/api/operator/session com Origin estrangeiro -> 403",
+            label="DELETE painel/api/panel/session com Origin estrangeiro -> 403",
         )
         self.assert_panel_cache_headers(
-            port, panel_host, "DELETE", "/api/operator/session", 401, certificate,
+            port, panel_host, "DELETE", "/api/panel/session", 401, certificate,
             headers={"Origin": panel_origin},
             body_contains=['"session_required"'],
-            label="DELETE painel/api/operator/session sem cookie -> 401",
+            label="DELETE painel/api/panel/session sem cookie -> 401",
         )
         status, headers, set_cookies, body = self.assert_panel_cache_headers(
-            port, panel_host, "DELETE", "/api/operator/session", 204, certificate,
+            port, panel_host, "DELETE", "/api/panel/session", 204, certificate,
             headers={"Origin": panel_origin, "Cookie": cookie_header},
-            label="DELETE painel/api/operator/session com Origin e cookie -> saida",
+            label="DELETE painel/api/panel/session com Origin e cookie -> saida",
         )
         removal = [value for value in set_cookies if value.startswith("__Host-urbana-operator=")]
         if not removal or "Max-Age=0" not in removal[0] or "Path=/" not in removal[0] \
@@ -1210,7 +1401,7 @@ class Rehearsal:
 
         # HOST ERRADO NAO ALCANCA O GATEWAY
         for method, path in (
-            ("GET", "/api/operator/session"),
+            ("GET", "/api/panel/session"),
             ("GET", "/painel"),
             ("GET", "/assets/app.js"),
             ("GET", "/api/briefing/architect/queue"),
@@ -1221,40 +1412,50 @@ class Rehearsal:
                          "Authorization": architect_auth},
                 required_headers=self.panel_headers(),
                 body_contains=['"error":"not_found"'],
-                forbid_fixture_hits={"api", "panel"},
+                forbid_fixture_hits={"api", "panel", "operator-ui", "site"},
                 label=f"{method} host estranho{path} no gateway -> 404",
             )
         expect_https(
-            port, "app-hml.urbana.test", "POST", "/api/operator/session", 404, certificate,
+            port, "app-hml.urbana.test", "POST", "/api/panel/session", 404, certificate,
             headers={"Origin": panel_origin, "Cookie": cookie_header,
                      "Content-Type": "application/json"},
             body=API_LOGIN_BODY.encode("utf-8"),
-            forbid_fixture_hits={"api", "panel"},
+            forbid_fixture_hits={"api", "panel", "operator-ui"},
             label="Sessao nao funciona pelo host publico app-hml -> 404",
         )
 
         # API INDISPONIVEL: ERRO EXPLICITO, SEM TROCA DE DESTINO E SEM FALLBACK
         docker("stop", self.container_names["api"])
         status, headers, set_cookies, body = self.assert_panel_cache_headers(
-            port, panel_host, "POST", "/api/operator/session", 502, certificate,
+            port, panel_host, "POST", "/api/panel/session", 503, certificate,
             headers={"Content-Type": "application/json", "Origin": panel_origin},
             body=API_LOGIN_BODY.encode("utf-8"),
-            body_contains=['"error":"upstream_unavailable"', '"environment":"homologation"'],
-            body_absent=["app-hml", "session_token", "Set-Cookie"],
+            body_contains=['"error":"operator_unavailable"'],
+            body_absent=["app-hml", "session_token", "Set-Cookie", "panel_reached"],
             forbid_set_cookie=True,
             forbidden_headers=["location"],
-            label="POST painel/api/operator/session com API parada -> 502 explicito sem fallback",
+            extra={"x-operator-ui-hit": "operator-ui"},
+            label="POST painel/api/panel/session com API parada -> 503 explicito sem fallback",
+        )
+        expect_https(
+            port, panel_host, "GET", "/painel", 302, certificate,
+            required_headers={**self.panel_headers(),
+                              "strict-transport-security": "max-age="},
+            location=f"https://{panel_host}/login?",
+            label="GET painel/painel com API parada -> redirecionamento continua disponivel",
         )
         self.assert_panel_cache_headers(
-            port, panel_host, "GET", "/painel", 200, certificate,
-            body_contains=["panel_reached"],
-            label="GET painel/painel com API parada -> painel estatico continua disponivel",
+            port, panel_host, "GET", "/login", 200, certificate,
+            body_contains=["operator_ui_page uri=/login"],
+            extra={"x-operator-ui-hit": "operator-ui"},
+            label="GET painel/login com API parada -> login 200 no operator-ui",
         )
         self.assert_panel_cache_headers(
-            port, panel_host, "GET", "/api/operator/session", 502, certificate,
+            port, panel_host, "GET", "/api/panel/session", 503, certificate,
             headers={"Cookie": cookie_header},
-            body_contains=['"error":"upstream_unavailable"'],
-            label="GET painel/api/operator/session com API parada -> 502 explicito",
+            body_contains=['"error":"operator_unavailable"'],
+            extra={"x-operator-ui-hit": "operator-ui"},
+            label="GET painel/api/panel/session com API parada -> 503 explicito",
         )
         docker("start", self.container_names["api"])
         deadline = monotonic() + 15
@@ -1262,7 +1463,7 @@ class Rehearsal:
         while monotonic() < deadline:
             try:
                 status, _, _, _ = https_request(
-                    port, panel_host, "POST", "/api/operator/session", certificate,
+                    port, panel_host, "POST", "/api/panel/session", certificate,
                     headers={"Content-Type": "application/json", "Origin": panel_origin},
                     body=API_LOGIN_BODY.encode("utf-8"),
                 )
@@ -1275,7 +1476,7 @@ class Rehearsal:
         if not recovered:
             raise RuntimeError("A API simulada nao voltou a responder apos retomar o container.")
         self.assert_panel_cache_headers(
-            port, panel_host, "POST", "/api/operator/session", 200, certificate,
+            port, panel_host, "POST", "/api/panel/session", 200, certificate,
             headers={"Content-Type": "application/json", "Origin": panel_origin},
             body=API_LOGIN_BODY.encode("utf-8"),
             body_contains=['"id":"conta-sintetica"'],
@@ -1285,7 +1486,7 @@ class Rehearsal:
         # GATEWAY INDISPONIVEL: BORDA EXPLICITA
         docker("stop", self.container_names["gateway"])
         self.assert_panel_cache_headers(
-            port, panel_host, "POST", "/api/operator/session", 502, certificate,
+            port, panel_host, "POST", "/api/panel/session", 502, certificate,
             headers={"Content-Type": "application/json", "Origin": panel_origin},
             body=API_LOGIN_BODY.encode("utf-8"),
             body_contains=['"error":"panel_gateway_unavailable"', '"environment":"homologation"'],
@@ -1296,16 +1497,17 @@ class Rehearsal:
         deadline = monotonic() + 10
         while monotonic() < deadline:
             try:
-                status, _, _, _ = https_request(port, panel_host, "GET", "/painel", certificate)
+                status, _, _, _ = https_request(port, panel_host, "GET", "/login", certificate)
                 if status == 200:
                     break
             except (OSError, ssl.SSLError, http.client.HTTPException):
                 pass
             sleep(0.25)
         self.assert_panel_cache_headers(
-            port, panel_host, "GET", "/painel", 200, certificate,
-            body_contains=["panel_reached"],
-            label="GET painel/painel apos retomar o gateway -> restaurado",
+            port, panel_host, "GET", "/login", 200, certificate,
+            body_contains=["operator_ui_page uri=/login"],
+            extra={"x-operator-ui-hit": "operator-ui"},
+            label="GET painel/login apos retomar o gateway -> restaurado no operator-ui",
         )
 
         self.validate_isolation(port)
@@ -1317,6 +1519,7 @@ class Rehearsal:
         expected_networks = {
             "api": {self.delivery_network},
             "panel": {self.delivery_network},
+            "operator-ui": {self.delivery_network},
             "gateway": {self.edge_network, self.delivery_network},
             "receiver": {self.edge_network, self.delivery_network},
             "site": {self.front_network},
@@ -1345,9 +1548,10 @@ class Rehearsal:
                 raise RuntimeError(f"Rede {network} deveria ser interna.")
         CHECKS.ok("Redes de borda interna e entrega sao internas")
         for service, names, should_resolve in (
-            ("edge", ("panel", "urbana-connect"), False),
-            ("gateway", ("panel", "urbana-connect"), True),
+            ("edge", ("panel", "urbana-connect", "operator-ui"), False),
+            ("gateway", ("panel", "urbana-connect", "operator-ui"), True),
             ("panel", ("urbana-connect",), True),
+            ("site", ("panel-gateway", "operator-ui", "api"), False),
         ):
             for name in names:
                 result = docker_capture("exec", self.container_names[service], "nslookup", name)
@@ -1384,7 +1588,7 @@ class Rehearsal:
             for network in reversed(self.networks):
                 docker("network", "rm", network, check=False)
             return
-        for service in ("edge", "gateway", "receiver", "api", "panel", "site"):
+        for service in ("edge", "gateway", "receiver", "api", "panel", "operator-ui", "site"):
             name = self.container_names.get(service)
             if name:
                 docker("rm", "-f", "-v", name, check=False)

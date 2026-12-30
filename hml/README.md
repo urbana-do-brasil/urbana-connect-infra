@@ -72,7 +72,7 @@ O projeto Asaas publica o painel da arquiteta em `/painel/revisao` no receptor e
 
 O receptor encaminha apenas `/painel/revisao`, links profundos, `/assets/*` e `/api/briefing/architect/*`; `/api/operator/*` permanece 404 no host público e a entrada antiga exata `/painel` (GET/HEAD) redireciona temporariamente ao novo host. O gateway interno encaminha ao Connect somente a allowlist de rotas da sessão individual e nega qualquer outra rota, com exceção da revisão/estáticos. O painel roda como UID 101; a imagem ajusta `/etc/nginx/conf.d` para o entrypoint.
 
-O `BRIEFING_ARCHITECT_TOKEN` é digitado no painel de revisão. O operador autentica-se por sessão individual (cookie `__Host-urbana-operator`), sem token comum; `OPERATOR_PANEL_ENABLED=false`, `OPERATOR_PANEL_API_TOKEN` vazio e `HERMES_POC_ENABLED=false` na configuração da homologação. O `stack.env` define `SCHEDULING_BOOKING_URL` (pode ser fictício no ensaio) e `PANEL_POC_TOKEN`, um valor interno das rotas POC do nginx. O `ssh-deploy.py` versionado em `hml/asaas/ssh-deploy.py` deve ser instalado no destino como o comando forçado da chave de deploy, modo 700.
+O `BRIEFING_ARCHITECT_TOKEN` é digitado no painel de revisão. O operador autentica-se por sessão individual (cookie `__Host-urbana-operator`), sem token comum; `OPERATOR_PANEL_ENABLED=false`, `OPERATOR_PANEL_API_TOKEN` vazio, `HERMES_POC_ENABLED=false` e `HERMES_CHANNEL_ENABLED=true` (padrão do overlay Asaas) na configuração da homologação. O `stack.env` define `SCHEDULING_BOOKING_URL` (pode ser fictício no ensaio) e `PANEL_POC_TOKEN`, um valor interno das rotas POC do nginx. O `ssh-deploy.py` versionado em `hml/asaas/ssh-deploy.py` deve ser instalado no destino como o comando forçado da chave de deploy, modo 700.
 
 ### Painel do operador com sessão individual
 
@@ -165,6 +165,24 @@ O host `app-hml.urbanadobrasil.com` publica `GET`/`POST /api/webhook` e as pági
 Depois do `apply`, registre no aplicativo da Meta a URL `https://app-hml.urbanadobrasil.com/api/webhook`, o mesmo `WHATSAPP_VERIFY_TOKEN` e a inscrição no campo `messages`. O número de teste da Meta só envia para até cinco destinatários verificados, e o token temporário expira em 24 horas; use um token de usuário de sistema para o ciclo de homologação.
 
 O webhook responde depois do turno do Hermes. Um turno acima de 20 segundos faz a Meta reenviar o mesmo evento; a aplicação deduplica pelo id da mensagem, mas o primeiro envio pode atrasar. Para lotes maiores, evolua para confirmação imediata com processamento assíncrono.
+
+### Canal Hermes e revisão fiscal (#142)
+
+O overlay `hml/asaas/compose.asaas.yaml` provisiona explicitamente a recepção oficial pelo Hermes sem simulador:
+
+```yaml
+HERMES_CHANNEL_ENABLED: ${HERMES_CHANNEL_ENABLED:-true}
+HERMES_POC_ENABLED: 'false'
+PAYMENTS_POC_API_ENABLED: 'false'
+BRIEFING_POC_FIXTURES_ENABLED: 'false'
+OPERATOR_PANEL_ENABLED: 'false'
+OPERATOR_PANEL_API_TOKEN: ''
+OPERATOR_LEGACY_RECONCILIATION_ENABLED: 'false'
+```
+
+- **Ativação:** o padrão do overlay liga o canal oficial; o arquivo privado da stack pode registrar `HERMES_CHANNEL_ENABLED=true`. O simulador, suas rotas, filas e dados fictícios, o painel legado, o token comum, a API POC de pagamentos e a conciliação legada seguem fechados. A revisão fiscal acompanha o canal quando `ASAAS_ENABLED=true`; `URBANA_FINANCE_TOKEN` continua exclusivo e opcional, e ausente mantém a fila em `403`.
+- **Reversão:** defina `HERMES_CHANNEL_ENABLED=false` no arquivo privado da stack, fora do Git, e reaplique o mesmo overlay com `apply`, preservando volumes, MongoDB e histórico. O webhook volta ao fluxo anterior sem religar simulador, painel legado, token comum ou dados fictícios. Não use `down --volumes`.
+- **Teste isolado:** `python3 hml/asaas/test_compose.py` renderiza o Compose com o overlay nos estados padrão, ligado explícito e reversão desligada, conferindo os bloqueios; não exige daemon Docker, VPS, deploy ou segredos.
 
 ## Evidência de aceite
 
