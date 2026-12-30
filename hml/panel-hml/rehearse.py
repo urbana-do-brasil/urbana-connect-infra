@@ -183,6 +183,7 @@ def synthetic_stack_env(panel_host=None):
         "HERMES_IMAGE": "hermes@sha256:" + "4" * 64,
         "PROXY_IMAGE": "squid@sha256:" + "5" * 64,
         "ASAAS_WEBHOOK_IMAGE": "caddy@sha256:" + "6" * 64,
+        "OPERATOR_UI_IMAGE": "urbana-site@sha256:" + "7" * 64,
         "HML_API_PORT": "18081",
         "HML_ORIGIN": "https://app-hml.urbanadobrasil.com",
         "HERMES_API_SERVER_KEY": "fixture",
@@ -270,6 +271,10 @@ def validate_compose(workspace):
             raise RuntimeError(f"Compose {label}: painel legado deve ficar desligado.")
         if str(api_env.get("HERMES_POC_ENABLED", "")).lower() != "false":
             raise RuntimeError(f"Compose {label}: simulacao Hermes deve ficar desligada.")
+        if str(api_env.get("HERMES_CHANNEL_ENABLED", "")).lower() != "true":
+            raise RuntimeError(f"Compose {label}: canal oficial Hermes deve ficar ligado por padrao.")
+        if str(api_env.get("PAYMENTS_POC_API_ENABLED", "")).lower() != "false":
+            raise RuntimeError(f"Compose {label}: API POC de pagamentos deve ficar desligada.")
         if str(api_env.get("OPERATOR_PANEL_API_TOKEN", "")) != "":
             raise RuntimeError(f"Compose {label}: token comum do painel deve estar ausente/vazio.")
         if str(api_env.get("OPERATOR_LEGACY_RECONCILIATION_ENABLED", "")).lower() != "false":

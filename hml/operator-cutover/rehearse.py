@@ -167,6 +167,7 @@ def synthetic_stack_env(panel_host=None):
         "HERMES_IMAGE": "hermes@sha256:" + "4" * 64,
         "PROXY_IMAGE": "squid@sha256:" + "5" * 64,
         "ASAAS_WEBHOOK_IMAGE": "caddy@sha256:" + "6" * 64,
+        "OPERATOR_UI_IMAGE": "urbana-site@sha256:" + "7" * 64,
         "HML_API_PORT": "18081",
         "HML_ORIGIN": "https://app-hml.urbanadobrasil.com",
         "HERMES_API_SERVER_KEY": "fixture",
@@ -201,7 +202,9 @@ def validate_compose(workspace):
         "OPERATOR_IDENTITY_ORIGIN": f"https://{PANEL_HOST_TEST}",
         "OPERATOR_PANEL_BASE_URL": f"https://{PANEL_HOST_TEST}",
         "OPERATOR_PANEL_ENABLED": "false",
+        "HERMES_CHANNEL_ENABLED": "true",
         "HERMES_POC_ENABLED": "false",
+        "PAYMENTS_POC_API_ENABLED": "false",
         "OPERATOR_LEGACY_RECONCILIATION_ENABLED": "false",
     }
     for key, value in expected.items():

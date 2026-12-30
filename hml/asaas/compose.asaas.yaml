@@ -27,7 +27,12 @@ services:
       BRIEFING_COOKIE_SECURE: ${BRIEFING_COOKIE_SECURE:-false}
       BRIEFING_POC_FIXTURES_ENABLED: 'false'
       # I04: painel legado, token comum e simulacao Hermes ficam desligados.
+      # #142: recepcao oficial pelo Hermes ligada explicitamente no Asaas;
+      # definido como false no arquivo privado da stack, volta ao fluxo anterior
+      # sem reativar simulador, painel legado, token comum ou dados ficticios.
+      HERMES_CHANNEL_ENABLED: ${HERMES_CHANNEL_ENABLED:-true}
       HERMES_POC_ENABLED: 'false'
+      PAYMENTS_POC_API_ENABLED: 'false'
       OPERATOR_PANEL_ENABLED: 'false'
       OPERATOR_PANEL_API_TOKEN: ''
       OPERATOR_LEGACY_RECONCILIATION_ENABLED: 'false'
